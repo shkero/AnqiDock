@@ -1,0 +1,1 @@
+"""AnqiDock personal panel plugin."""
