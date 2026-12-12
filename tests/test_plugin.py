@@ -99,7 +99,7 @@ class PanelTests(unittest.TestCase):
         site = result["instances"][0]["sites"][0]
         self.assertTrue(site["review_needed"])
         self.assertTrue(site["protected"])
-        self.assertTrue(site["bad"])
+        self.assertFalse(site["bad"])
         self.assertFalse(site["eligible"])
 
     def test_failure_sanitization(self):

@@ -665,9 +665,9 @@ class LiveDiscoveryTests(unittest.TestCase):
             self.assertTrue(any("未找到" in m for m in s3["issues"]))
             self.assertEqual(s3["backup"]["status"], "uncovered")
 
-            # Site 4: reverse proxy uses $http_host instead of locked canonical proxy_host -> checks[2] == 'bad'.
+            # A passthrough Host needs independent evidence, even with a valid upstream.
             s4 = sites_by_id[4]
-            self.assertEqual(s4["checks"], ["ok", "ok", "bad", "ok"])
+            self.assertEqual(s4["checks"], ["ok", "ok", "unknown", "ok"])
             self.assertEqual(s4["proxy_id"], 34)
             self.assertTrue(any("Host" in m for m in s4["issues"]))
 
@@ -2385,8 +2385,8 @@ class LiveDiscoveryTests(unittest.TestCase):
             self.assertEqual(sites[3]["checks"], ["ok", "bad", "ok", "ok"])
             self.assertEqual(sites[3]["db_registered"], "bad")
 
-            # #4 PC + Mobile multi-host site -> checks all 'ok', hosts=['www.pcmob.cn', 'm.pcmob.cn'], backup='ok'.
-            self.assertEqual(sites[4]["checks"], ["ok", "ok", "ok", "ok"])
+            # PC and mobile bindings alone cannot establish the served content.
+            self.assertEqual(sites[4]["checks"], ["ok", "ok", "unknown", "ok"])
             self.assertEqual(sites[4]["hosts"], ["www.pcmob.cn", "m.pcmob.cn"])
             self.assertEqual(sites[4]["backup"]["status"], "ok")
 

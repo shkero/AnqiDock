@@ -1009,6 +1009,15 @@ def _parse_upstream_target(raw_url: Any) -> tuple[Optional[str], Optional[int]]:
         return (None, None)
 
 
+def _has_replacements(config):
+    # The panel persists this exact empty wrapper even with replacement disabled.
+    for name in ("sub_filter", "subfilter"):
+        value = config.get(name)
+        if value and value != {"sub_filter_str": []}:
+            return True
+    return False
+
+
 def _extract_proxy_rules_from_config(
     proj_cfg: dict[str, Any], site_status: Any
 ) -> tuple[list[dict[str, Any]], bool]:
@@ -1033,7 +1042,7 @@ def _extract_proxy_rules_from_config(
         proj_cfg.get("custom_conf")
         or proj_cfg.get("custom_nginx")
         or proj_cfg.get("rewrite_conf")
-        or proj_cfg.get("sub_filter")
+        or _has_replacements(proj_cfg)
     )
 
     rules: list[dict[str, Any]] = []
@@ -1058,7 +1067,7 @@ def _extract_proxy_rules_from_config(
         location = item.get("proxy_dir") or item.get("from_path") or item.get("location") or "/"
         raw_stat = item.get("status", item.get("type", site_status if site_status is not None else 1))
         enabled = str(raw_stat).strip().lower() not in {"0", "false", "stop", "stopped", "disabled"}
-        if item.get("subfilter") or item.get("sub_filter") or item.get("custom_conf"):
+        if _has_replacements(item) or item.get("custom_conf"):
             custom_rules = True
         if str(location).strip() not in {"", "/"}:
             custom_rules = True
@@ -1186,7 +1195,12 @@ def _inspect_vhost_conf(
         hosts = [m.group(1).strip().strip("\"'") for m in _NGINX_PROXY_HOST_RE.finditer(active_lines)]
         has_include = "include " in active_lines
         u_host, u_port = _parse_upstream_target(passes[0]) if passes else (None, None)
-        has_complex = bool(_NGINX_COMPLEX_RE.search(active_lines)) or len(passes) > 1
+        # Recognize only the panel's literal HTTPS upgrade. Keep other rewrites for review.
+        review_lines = "\n".join(
+            line for line in active_lines.splitlines()
+            if line.strip() != "rewrite ^(/.*)$ https://$host$1 permanent;"
+        )
+        has_complex = bool(_NGINX_COMPLEX_RE.search(review_lines)) or len(passes) > 1
 
         return (
             "ok",
@@ -1778,6 +1792,7 @@ def _reconcile_proxy_for_site(
     instance_port: int,
     panel_go_site: Optional[dict[str, Any]],
     panel_snap: dict[str, Any],
+    reference=None,
 ) -> dict[str, Any]:
     """Reconcile site domain bindings and upstream ``proxy_host`` against Baota native ``proxy``."""
     if not domain:
@@ -1946,31 +1961,10 @@ def _reconcile_proxy_for_site(
 
         actual_proxy_host = str(chosen_rule.get("proxy_host") or "").strip()
         is_passthrough_var = actual_proxy_host.lower() in {"$host", "$http_host"}
-        if len(effective_cms_hosts) == 1:
-            if _canonical_host_key(actual_proxy_host) != _canonical_host_key(domain):
-                state = "bad"
-                shown = actual_proxy_host or "未显式设置"
-                issues.append(f"反代项目 #{proxy_id} 上游 Host ({shown}) 与规范域名 {domain} 不符")
-        else:
-            # Multi-host site (e.g. PC BaseUrl + separate MobileUrl/AdminUrl):
-            # If passthrough $host/$http_host is used, every bound proxy domain must be recognized by CMS.
-            if is_passthrough_var:
-                unrecognized = [
-                    pd
-                    for pd in proxy_domains
-                    if not any(
-                        _canonical_host_key(pd) == _canonical_host_key(ch) for ch in effective_cms_hosts
-                    )
-                ]
-                if unrecognized:
-                    state = "bad"
-                    issues.append(
-                        f"反代项目 #{proxy_id} 透传 {actual_proxy_host}，但绑定域名 {', '.join(unrecognized)} 未在子库配置中声明，存在回落主站风险"
-                    )
-            elif _canonical_host_key(actual_proxy_host) != _canonical_host_key(domain):
-                state = "bad"
-                shown = actual_proxy_host or "未显式设置"
-                issues.append(f"反代项目 #{proxy_id} 上游 Host ({shown}) 与规范域名 {domain} 不符")
+        if not is_passthrough_var and _canonical_host_key(actual_proxy_host) != _canonical_host_key(domain):
+            state = "bad"
+            shown = actual_proxy_host or "未显式设置"
+            issues.append(f"反代项目 #{proxy_id} 上游 Host ({shown}) 与规范域名 {domain} 不符")
 
         # Cross-verify Nginx vhost file directives against panel metadata when vhost file was read.
         if v_state == "ok" and isinstance(v_info, dict):
@@ -1997,6 +1991,28 @@ def _reconcile_proxy_for_site(
                     f"反代项目 #{proxy_id} Nginx 生效 Host ({vh_hdr}) 与面板规则 ({actual_proxy_host}) 不一致"
                 )
 
+    if state == "ok" and actual_proxy_host.lower() in {"$host", "$http_host"}:
+        # Never infer ownership from the response itself, a redirect or HTTP 200.
+        # The reference must come from a trusted, independent site fingerprint.
+        from . import probe
+
+        if not reference:
+            state = "unknown"
+            issues.append("反代透传 Host，尚无独立站点特征可核对各入口归属")
+        else:
+            try:
+                probe.verify(
+                    instance_port, proxy_domains, domain, reference["marker"],
+                    reference["asset"], reference["sha256"], fetch=reference.get("fetch"),
+                    require_https=reference.get("https", True),
+                )
+            except (probe.ProbeContentError, probe.ProbeAssetError, probe.ProbeRedirectError):
+                state = "bad"
+                issues.append("反代入口内容、静态资源或跳转目标与本站不符")
+            except (probe.ProbeError, KeyError, TypeError):
+                state = "unknown"
+                issues.append("反代透传 Host，入口归属未能核实")
+
     if custom_rules:
         issues.append(f"反代项目 #{proxy_id} 含自定义复杂 Nginx 规则，修复或迁移时需人工确认差异")
 
@@ -2005,6 +2021,7 @@ def _reconcile_proxy_for_site(
         "proxy_id": proxy_id,
         "proxy_domains": proxy_domains,
         "proxy_host": actual_proxy_host,
+        "upstream_port": chosen_rule.get("upstream_port") if chosen_rule else None,
         "custom_rules": custom_rules,
         "ambiguous": False,
         "issues": issues,
@@ -2119,6 +2136,11 @@ def _reconcile_site_directory(
             seen_dirs[low] = entry
             if low in {"cache", "logs"}:
                 excluded_entries.append(f"{name}/")
+            elif name in {".well-known", "proxy_cache_dir"}:
+                if os.path.ismount(entry.path):
+                    unexpected_dirs.append(name)
+                else:
+                    excluded_entries.append(name + "/")
             elif site_id != 1 and low not in _EXPECTED_SUBSITE_DIRS:
                 unexpected_dirs.append(name)
         else:
@@ -2160,14 +2182,23 @@ def _reconcile_site_directory(
                 check_state = "unknown"
                 issues.append(f"模板目录 template/{template} 读取异常")
 
-    # Inspect data/ for non-empty exception files without deep recursion.
+    # Only the exact, local statistic directory is a routine CMS artifact.
     if "data" in seen_dirs:
         data_path = seen_dirs["data"].path
         try:
-            with os.scandir(data_path) as it:
-                first_item = next(it, None)
-                if first_item is not None:
-                    non_empty_data = True
+            if os.path.ismount(data_path):
+                non_empty_data = True
+            else:
+                with os.scandir(data_path) as it:
+                    for child in it:
+                        if (child.name == "statistic" and not child.is_symlink()
+                                and child.is_dir(follow_symlinks=False) and not os.path.ismount(child.path)):
+                            excluded_entries.append("data/statistic/")
+                            continue
+                        if child.name == "backup":
+                            unexpected_dirs.append("data/backup")
+                        non_empty_data = True
+                        break
         except PermissionError:
             check_state = "unknown"
             issues.append("站点 data/ 子目录无读取权限，例外数据状态未知")
@@ -2803,7 +2834,7 @@ def _reconcile_single_instance(
             protect_reasons.append("站点目录权限未知、含符号链接或非标准单层站点目录")
         if dir_res["non_empty_data"]:
             cleanup_guards.append("站点目录含非空 data/ 子目录，清源删除目录前须人工核对")
-            issues.append("检测到非空 data/ 子目录，迁移与清源前需核对约定外数据")
+            issues.append("目录含额外 data/ 内容，迁出前需核对。")
         if dir_res["unexpected_dirs"]:
             dirs_txt = ", ".join(dir_res["unexpected_dirs"])
             cleanup_guards.append(f"站点目录含约定外子目录 ({dirs_txt})，清源前须确认处置")
@@ -2850,6 +2881,7 @@ def _reconcile_single_instance(
                 "base_url": base_url,
                 "base_uri": base_uri,
                 "proxy_host": proxy_res.get("proxy_host") or "",
+                "upstream_port": proxy_res.get("upstream_port"),
                 "custom_proxy_rules": bool(proxy_res.get("custom_rules")),
                 "db_registered": panel_db_state,
                 "db_user": eff_user,
@@ -2973,6 +3005,7 @@ def discover(
         Callable[[int, Optional[str]], tuple[bool, Optional[str], Optional[str]]]
     ] = None,
     machine_id: Optional[str] = None,
+    inventory=None,
 ) -> dict[str, Any]:
     """Discover local AnqiCMS instances and perform read-only, sanitized 4-way reconciliation.
 
@@ -3024,6 +3057,15 @@ def discover(
 
     panel_snap = _read_panel_snapshot(bt_public, redactor, vhost_dir=vhost_dir)
     evidence.extend(panel_snap.get("evidence") or [])
+    if inventory is not None:
+        for group in ("go_projects", "proxies", "other_sites"):
+            for site in panel_snap.get(group, []):
+                inventory["hosts"].update(h.casefold() for h in site.get("domains", []))
+                if site.get("path"):
+                    inventory["roots"].add(str(site["path"]).rstrip("/").casefold())
+        for db in panel_snap.get("databases", []):
+            inventory["db"].add(str(db.get("name", "")).casefold())
+            inventory["accounts"].add(str(db.get("username", "")).casefold())
 
     panel_paths = [str(g.get("path") or "") for g in panel_snap.get("go_projects", []) if g.get("path")]
     eff_allowed_roots = _resolve_effective_allowed_roots(
