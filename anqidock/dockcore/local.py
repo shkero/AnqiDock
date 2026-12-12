@@ -56,12 +56,7 @@ class LocalPlans:
                 if sid is None:
                     gen = secrets.token_hex(16)
                     password = secrets.token_urlsafe(18)
-                    def apply():
-                        self.node.blank(gen, row, password=password)
-                        self.node.mutate(lambda st:self.node.publish(st, uid, row, gen, "blank", 0))
-                    def read():
-                        return self.node.state()["paths"].get(row["root"])
-                    self.store.perform(job, 1, idx, "initialize", gen, apply, read)
+                    self._initialize(job,uid,idx,gen,row,password)
                     sid = next(s["id"] for s in self.node.instance(uid)["records"].values()
                                if s["db"] == row["db"])
                 before = [p["id"] for p in self.node.state()["proxies"].values()]
@@ -80,3 +75,15 @@ class LocalPlans:
             plan["finished"] = True
             self.store.put("local/" + job, plan)
         return results
+
+    def _initialize(self, job, uid, idx, gen, row, password):
+        def apply():
+            self.node.blank(gen,row,password=password)
+            self.node.mutate(lambda st:self.node.publish(st,uid,row,gen,"blank",0))
+        def read():
+            state = self.node.state()
+            data = state["dbs"].get(row["db"],{})
+            require(data.get("registered") and data.get("local") and data.get("account")==row["db"]
+                    and data.get("gen")==gen, "新站子库或专属账号登记未回读")
+            return state["paths"].get(row["root"])
+        self.store.perform(job,1,idx,"initialize",gen,apply,read)

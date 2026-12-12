@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import os
 import secrets
@@ -12,7 +11,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from anqidock import anqidock_main as plugin
-from anqidock.dockcore.guard import Denied
 from anqidock.dockcore.ledger import Ledger
 from anqidock.dockcore.pairing import Gate
 from anqidock.dockcore.rpc import respond

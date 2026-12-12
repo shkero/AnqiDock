@@ -2,11 +2,10 @@
 import re
 import secrets
 import shutil
-from pathlib import Path
 
 from anqidock.dockcore import probe, snapshot, transfer
 from anqidock.dockcore.domains import normalize
-from anqidock.dockcore.guard import Denied, digest, folder, require
+from anqidock.dockcore.guard import digest, folder, require
 from anqidock.dockcore.ledger import Ledger, private_dir
 
 NAMES = ("shanyu.cn", "docs.muyun.cn", "qinglan.com", "yunting.cn", "news.yunzhou.cn",

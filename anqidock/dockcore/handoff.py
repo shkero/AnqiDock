@@ -116,8 +116,8 @@ class Handoff(Migration):
                 require(self._target(j,r) == r["isolation"], "目标状态有变化，请人工核对")
             key = "lock/" + r["generation"]
             for node in [self.src, self.dst]:
-                self._step(j, r, "lock", True, lambda:node.store.put(key, True),
-                           lambda:node.store.get(key), node)
+                self._step(j, r, "lock", True, lambda n=node:n.store.put(key, True),
+                           lambda n=node:n.store.get(key), node)
             self._finish_enable(j, r)
 
     def _finish_enable(self, j, r):

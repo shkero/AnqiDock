@@ -161,6 +161,31 @@ class WorkflowTests(Fixture):
         self.assertEqual(self.a.instance(self.uid)["records"]["3"]["db"], "b_example_com")
         self.assertEqual(updated["revision"], 3)
 
+    def test_approval_cannot_omit_revision_or_reuse_an_old_receipt(self):
+        j = self.pair()
+        with self.assertRaises(Denied):
+            self.engine.approve(self.job,None,True)
+        self.engine.approve(self.job,j["hash"],True)
+        with self.assertRaises(Denied):
+            self.engine.confirm(self.job,None,True)
+        self.engine.confirm(self.job,j["hash"],True)
+        self.engine.run(self.job)
+        self.engine.enable(self.job,3,j["hash"],True)
+        view=self.engine.recheck(self.job,3,True)
+        self.engine.gate.revoke(self.job)
+        self.engine.reauthorize(self.job,self.code())
+        self.engine.approve(self.job,j["hash"],True)
+        self.engine.confirm(self.job,j["hash"],True)
+        with self.assertRaises(Denied):
+            self.engine.cleanup(self.job,3,view["token"],True)
+
+    def test_plan_tamper(self):
+        j=self.pair()
+        j["rows"][0]["mapping"]["db"]="modified"
+        self.a.store.put("job/"+self.job,j)
+        with self.assertRaises(Denied):
+            self.engine.approve(self.job,self.token,True)
+
     def test_parent_mapping_and_preflight(self):
         self.a.mutate(lambda s:s["instances"][self.uid]["records"]["3"].update(parent=4))
         with self.assertRaises(Denied):
@@ -232,7 +257,7 @@ class WorkflowTests(Fixture):
         key = bytearray(secrets.token_hex(24).encode())
         raw = bytes(key)
         for reason in ["tls", "timeout", "version_route_blocked"]:
-            self.b.mutate(lambda st:st.update(route=reason))
+            self.b.mutate(lambda st,cause=reason:st.update(route=cause))
             with self.assertRaises(Denied):
                 self.engine.pair(self.uid,[3],self.code(),key=key,consent=True)
         self.assertFalse(self.b.state()["panel_open"])

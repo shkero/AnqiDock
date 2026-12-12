@@ -3,7 +3,7 @@ import re
 import secrets
 
 from .domains import conflicts
-from .guard import Denied, digest, folder, identifier, number, require
+from .guard import digest, folder, identifier, number, require
 
 WRITERS = ["后台编辑和上传", "公开表单、评论与投稿", "订单回调", "定时采集与外发任务"]
 

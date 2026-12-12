@@ -55,7 +55,7 @@ def job_view(engine, job, target=False):
                    source_root=source["root"], source_proxy=source["proxy_id"],
                    size=source["resources"]["size"], excluded=source["resources"]["excluded"],
                    exceptions=source["resources"]["exceptions"], rechecked=receipt.get("ts"),
-                   cleanable=bool(active and raw["phase"] in ("RECHECKED", "CLEANING")
+                   cleanable=bool(active and grant["started"] and raw["phase"] in ("RECHECKED", "CLEANING")
                                   and receipt.get("expires",0)>engine.store.now()),
                    expires=receipt.get("expires",0))
         rows.append(row)

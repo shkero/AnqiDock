@@ -4,7 +4,7 @@ import secrets
 import shutil
 from contextlib import contextmanager
 
-from . import channel, snapshot, transfer
+from . import channel, probe, snapshot, transfer
 from .guard import Denied, digest, identifier, require
 from .ledger import private_dir
 from .pairing import Gate
@@ -12,6 +12,27 @@ from .planning import build, check_fresh, plan_hash, read_source, WRITERS
 
 PENDING = "PENDING_CUTOVER"
 FINAL = {"ARCHIVED", "DONE"}
+
+
+def failure_message(exc, mapping):
+    """Allowlist failure classes and probe coordinates. Never report nested exception text."""
+    if isinstance(exc, Denied):
+        return str(exc)
+    if isinstance(exc, probe.ProbeError):
+        reasons = {probe.ProbeNotReadyError:"仍在初始化",probe.ProbeRedirectError:"拒绝跟随重定向",
+                   probe.ProbeContentError:"正文特征不符，可能回落至其他站点",
+                   probe.ProbeAssetError:"静态资源摘要不符",probe.ProbeTransportError:"回环连接失败"}
+        host = exc.host if exc.host in mapping["hosts"] else "主站或邻站"
+        port = str(exc.port) if type(exc.port) is int else "?"
+        status = " · HTTP " + str(exc.status) if type(exc.status) is int else ""
+        return f"{host} (:{port}){status} · " + reasons.get(type(exc),"回环校验失败")
+    if isinstance(exc, transfer.TransferError):
+        return "文件清单、分块完整性或安全边界校验失败"
+    if isinstance(exc, snapshot.SnapshotError):
+        return "数据库快照结构、行数或摘要校验失败"
+    if isinstance(exc, OSError):
+        return "读写或连接中断，请检查权限、网络与剩余空间"
+    return "步骤中断或证据不符，请核对后续跑"
 
 
 def find(job, sid):
@@ -34,11 +55,12 @@ class Migration:
         self.store.put("job/" + j["id"], j)
         self.dst.store.put("job/" + j["id"], j)
 
-    def job(self, key, token=None):
+    def job(self, key, token=...):
         j = self.store.get("job/" + key)
         require(j and j["source"] == self.src.id and j["target"] == self.dst.id,
                 "任务或主机指纹不匹配")
-        require(token is None or j["hash"] == token, "计划版本已失效，请刷新")
+        require(token is ... or j["hash"] == token, "计划版本已失效，请刷新")
+        require(plan_hash(j) == j["hash"], "计划内容与核准指纹不符")
         return j
 
     @contextmanager
@@ -118,6 +140,10 @@ class Migration:
         with self.locked(self.job(job)) as j:
             require(not j["closed"], "任务已归档")
             self._authorize(j, code, key, consent)
+            for row in j["rows"]:
+                row.pop("receipt",None)
+                if row["phase"]=="RECHECKED":
+                    row["phase"]="WRITABLE"
             self._transition(j, "submit")
             self.save(j)
             return j
@@ -149,7 +175,7 @@ class Migration:
 
     def _check(self, j, method="status"):
         grant = self.gate.check(j["id"], j["hash"], True)
-        require(j["started"] and grant["instance"] == j["dest"] and grant["ids"] == sorted(j["ids"])
+        require(j["started"] and plan_hash(j)==j["hash"] and grant["instance"] == j["dest"] and grant["ids"] == sorted(j["ids"])
                 and grant["origin"] == j["uid"] and grant["source"] == self.src.id
                 and grant["quota"] >= j["peak"], "授权范围已变化")
         if j["channel"] == "signed":
@@ -309,8 +335,8 @@ class Migration:
                  isolation=self.dst.resources(dest, sid), locked=False, written=False)
 
     def _failed(self, j, r, exc):
-        r["error"] = str(exc) if isinstance(exc, Denied) else "步骤中断或证据不符，请核对后续跑"
-        self.store.event(j["id"], j["revision"], r["id"], "verify", "failed", type(exc).__name__)
+        r["error"] = failure_message(exc,r["mapping"])
+        self.store.event(j["id"], j["revision"], r["id"], r.get("step","verify"), "failed", type(exc).__name__)
         self.save(j)
 
     def _release_stage(self, j, r, gen):
