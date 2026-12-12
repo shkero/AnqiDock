@@ -987,7 +987,22 @@ def _atomic_publish_directory(staging_dir: Path, dest_path: Path) -> None:
         raise TransferSecurityError("destination changed before publish")
     if dest_path.exists():
         dest_path.rmdir()  # Refuses a nonempty directory, including a concurrent writer.
-    os.rename(staging_dir, dest_path)
+    original = staging_dir.lstat()
+    for attempt in range(6):
+        # Windows can temporarily deny the rename while a newly created file is open.
+        # Never remove another destination or make a fresh extraction on retry.
+        if (dest_path.exists() or dest_path.is_symlink()
+                or dest_path.resolve() != dest_path.absolute()
+                or staging_dir.resolve() != staging_dir.absolute()
+                or not os.path.samestat(original, staging_dir.lstat())):
+            raise TransferSecurityError("generation changed during publication")
+        try:
+            os.rename(staging_dir, dest_path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                raise
+            time.sleep(0.02 * 2**attempt)
 
 
 # ---------------------------------------------------------------------------

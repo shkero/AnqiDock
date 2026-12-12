@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from anqidock.dockcore import transfer
 
@@ -47,6 +48,41 @@ class TestScanAndPack(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
+
+    def test_directory_publish_retries_only_transient_windows_denial(self):
+        stage, dest = self.base / "stage", self.base / "dest"
+        _write(stage / "content", b"verified")
+        rename = os.rename
+        denied = PermissionError("temporarily busy")
+        denied.winerror = 5
+        with patch.object(os, "rename", side_effect=PermissionError) as move:
+            with self.assertRaises(PermissionError):
+                transfer._atomic_publish_directory(stage, dest)
+            self.assertEqual(move.call_count, 1)
+        with patch.object(os, "rename", side_effect=denied) as move, patch.object(transfer.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                transfer._atomic_publish_directory(stage, dest)
+            self.assertEqual(move.call_count, 6)
+
+        def transient(old, new):
+            if move.call_count == 1:
+                raise denied
+            rename(old, new)
+        with patch.object(os, "rename", side_effect=transient) as move:
+            transfer._atomic_publish_directory(stage, dest)
+        self.assertEqual((dest / "content").read_bytes(), b"verified")
+
+    def test_directory_publish_stops_if_destination_appears_during_backoff(self):
+        stage, dest = self.base / "stage", self.base / "dest"
+        stage.mkdir()
+        denied = PermissionError("sharing violation")
+        denied.winerror = 32
+        with patch.object(os, "rename", side_effect=denied) as move, patch.object(
+                transfer.time, "sleep", side_effect=lambda _: _write(dest / "other", b"existing")):
+            with self.assertRaises(transfer.TransferSecurityError):
+                transfer._atomic_publish_directory(stage, dest)
+            self.assertEqual(move.call_count, 1)
+        self.assertEqual((dest / "other").read_bytes(), b"existing")
 
     def _build_sample_site(self, root: Path) -> dict[str, bytes]:
         included = {
