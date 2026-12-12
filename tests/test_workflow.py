@@ -260,6 +260,38 @@ class WorkflowTests(Fixture):
 
 
 class CleanupTests(Fixture):
+    def test_resync_restarts_after_lost_swap_ack(self):
+        self.start()
+        before=self.row()["isolation"]["gen"]
+        source=self.a.volume(self.row()["source"]["resources"]["gen"])
+        snapshot.set_marker(source/"data.db","after-change")
+        plan=self.engine.resync_preview(self.job,3)
+        self.fault("replace")
+        with self.assertRaises(ConnectionError):
+            self.engine.resync(self.job,3,plan["token"],True,True)
+        row=self.row()
+        self.assertEqual(row["phase"],"RESYNCING")
+        self.assertFalse(row["accepted"])
+        self.engine=Handoff(self.a,self.b)
+        plan=self.engine.resync_preview(self.job,3)
+        self.engine.resync(self.job,3,plan["token"],True,True)
+        self.assertEqual(self.row()["phase"],PENDING)
+        self.assertEqual(self.row()["isolation"]["gen"],row["candidate"]["generation"])
+        self.assertNotEqual(self.row()["isolation"]["gen"],before)
+
+    def test_interrupted_lock_does_not_reopen_resync(self):
+        self.start()
+        self.fault("lock")
+        with self.assertRaises(ConnectionError):
+            self.engine.enable(self.job,3,self.token,True)
+        self.engine=Handoff(self.a,self.b)
+        with self.assertRaises(Denied):
+            self.engine.resync_preview(self.job,3)
+        self.engine.enable(self.job,3,self.token,True)
+        self.assertTrue(self.row()["written"])
+        for host in [self.a,self.b]:
+            self.assertTrue(host.store.get("lock/"+self.row()["generation"]))
+
     def test_batch_cleanup_requires_full_reapproval_and_one_restart(self):
         self.a.mutate(lambda s:s["instances"][self.uid]["records"]["3"].update(parent=2))
         self.start([2,3])

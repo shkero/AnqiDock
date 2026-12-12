@@ -289,7 +289,7 @@
       if (row) c.open.add(row.id);
       if (all.every(r=>r.lane===2)) c.tab=2;
     }
-    const running=j.started && all.some(r=>r.lane<2);
+    const running=j.started && all.some(r=>["IMPORTING","QUEUED"].includes(r.phase));
     let control="";
     if (receiver) control=btn("receive","查看核准");
     else if (!j.paired) control=btn("reauth","重新授权","btn primary");
@@ -323,13 +323,14 @@
         ${btn("rename","应用并复检","btn primary",attrs+" "+disabled(!j.paired))}</label><p>仅修改目标库名，原核准将失效。</p>`;
     }
     if (r.lane===1) extra=`<p>${esc(stepText[r.step])} · ${r.percent===100?"字节传完，仍需回环验站":"同一快照代次续传"}</p>`;
+    if (r.phase==="RESYNCING" && !receiver) extra+=btn("resync","继续完整同步","btn",attrs);
     if (r.lane===2) {
       extra=`<p class="good">${icon("ok")} 回环验站 ${t(r.accepted)} · 目标 #${r.new_id} · 反代 #${r.proxy_id}</p>
         <p>快照 ${date(r.snapshot_at)} · ${r.written?"目标已接写，禁止覆盖":r.locked?"接写状态待核对":"源站在线，目标隔离"}</p>
         ${r.rechecked?`<p>最近复验 ${t(r.rechecked)} · ${r.cleanable?"回执有效":"需重新复验"}</p>`:""}`;
       if (!receiver) {
         const can=j.paired && j.confirmed;
-        extra+=`<div class="actions">${r.phase==="PENDING_CUTOVER"?
+        extra+=`<div class="actions">${r.phase==="ENABLING"?btn("enable","继续交接","btn",attrs):r.phase==="PENDING_CUTOVER"?
           btn("resync","完整重同步","text",attrs+" "+disabled(!can||r.locked))+btn("enable","开放接写","btn",attrs+" "+disabled(!can||!r.accepted)):
           btn("recheck",icon("refresh")+" 切流后复验","text",attrs+" "+disabled(!can||!r.written))}
           ${btn("cleanup","清理源站","btn",attrs+" "+disabled(!can||!r.cleanable))}

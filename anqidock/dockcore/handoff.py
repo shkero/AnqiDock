@@ -27,6 +27,7 @@ class Handoff(Migration):
         if isolated:
             require(r.get("locked") is False and site.get("isolated") is True
                     and data == r["isolation"] and not self.dst.store.get("lock/" + r["generation"])
+                    and not self.store.get("lock/" + r["generation"])
                     and not self.dst.state()["writes"].get(m["db"]),
                     "目标已接写、有新数据或隔离状态不明，禁止覆盖")
         return data
@@ -34,29 +35,52 @@ class Handoff(Migration):
     def resync_preview(self, job, sid):
         j = self.job(job)
         r = find(j, sid)
-        require(r["phase"] == PENDING, "仅待切流的隔离站可申请全量同步")
-        self._target(j, r, True)
+        require(r["phase"] in (PENDING, "RESYNCING"), "仅待切流的隔离站可申请全量同步")
+        if r["phase"] == "RESYNCING" and self._swapped(j,r):
+            self._candidate_guard(j,r)
+        else:
+            self._target(j, r, True)
         src = read_source(self.src, j["uid"], sid)
         require(src["metadata"] == r["source"]["metadata"] and not src["resources"]["exceptions"],
                 "源站身份或例外目录已变化")
         require(src["resources"]["size"]*5+1048576 <= min(j["quota"], self.dst.state()["free"]),
                 "重同步空间不足")
+        if r.get("candidate"):
+            require(src == r["candidate"]["source"], "停写期间源站已变化，需人工核对")
         return dict(token=digest([job, j["hash"], r["isolation"], src]), size=src["resources"]["size"],
                     domain=src["domain"], excluded=src["resources"]["excluded"])
+
+    def _swapped(self,j,r):
+        return self.dst.resources(j["dest"],r["new_id"])["gen"] == r["candidate"]["generation"]
+
+    def _candidate_guard(self,j,r):
+        self._check(j)
+        candidate = r["candidate"]
+        require(self.dst.store.recorded(j["id"],candidate["run"],r["id"],"replace","intent"),
+                "未找到该代次的替换意图")
+        rec = self.dst.instance(j["dest"])["records"][str(r["new_id"])]
+        require(rec["owner"] == j["id"] and rec.get("isolated") is True and r.get("locked") is False
+                and not self.dst.state()["writes"].get(rec["db"]), "目标接写状态变化，停止重同步")
 
     def resync(self, job, sid, token, stopped, confirmed):
         with self.locked(self.job(job)) as j:
             require(stopped is True and confirmed is True and token == self.resync_preview(job, sid)["token"],
                     "请停写并确认当前全量重同步计划")
             r = find(j, sid)
-            run = r.get("last_run", j["revision"]) + 1
-            r.update(last_run=run, accepted=None, proof=None, error="正在重做完整快照")
-            r.pop("receipt", None)
-            self.save(j)
-            candidate = dict(id=sid, generation=secrets.token_hex(16), run=run, percent=0,
-                             source=read_source(self.src, j["uid"], sid), mapping=r["mapping"])
+            if not r.get("candidate"):
+                run = r.get("last_run", j["revision"]) + 1
+                candidate = dict(id=sid,generation=secrets.token_hex(16),run=run,percent=0,
+                                 source=read_source(self.src,j["uid"],sid),mapping=r["mapping"])
+                r.update(last_run=run, accepted=None, proof=None, error="", candidate=candidate,
+                         phase="RESYNCING",step="transfer")
+                r.pop("receipt", None)
+                self.save(j)
+            candidate = r["candidate"]
             self._stage(j, candidate)
-            self._target(j, r, True)
+            if self._swapped(j,r):
+                self._candidate_guard(j,r)
+            else:
+                self._target(j, r, True)
             require(read_source(self.src, j["uid"], sid) == candidate["source"], "重同步期间源站有新写入")
             proof = self.dst.verify(j["dest"], r["new_id"], candidate["source"]["resources"],
                                     candidate=candidate["generation"])
@@ -69,25 +93,30 @@ class Handoff(Migration):
                 state["dbs"][m["db"]]["gen"] = candidate["generation"]
             self._step(j, candidate, "replace", candidate["generation"], lambda:self.dst.mutate(swap),
                        lambda:self.dst.resources(j["dest"], r["new_id"])["gen"])
+            self._candidate_guard(j,r)
             self.dst.verify(j["dest"], r["new_id"], candidate["source"]["resources"])
-            r.update(baseline=candidate["source"], accepted=self.store.now(), proof=proof, error="",
+            r.update(baseline=candidate["source"], accepted=self.store.now(), proof=proof, error="",phase=PENDING,
                      isolation=self.dst.resources(j["dest"], r["new_id"]), snapshot_at=candidate["snapshot_at"])
+            del r["candidate"]
             self.save(j)
 
     def enable(self, job, sid, token, confirmed):
         with self.locked(self.job(job, token)) as j:
             r = find(j, sid)
-            require(confirmed is True and r["phase"] == PENDING and r["accepted"] and r["proof"],
+            require(confirmed is True and r["phase"] in (PENDING,"ENABLING") and r["accepted"] and r["proof"],
                     "未通过验站或尚未确认交接")
             origin = r.get("baseline", r["source"])
             require(read_source(self.src, j["uid"], sid) == origin, "源站已有新内容，请停写并全量重同步")
-            self._target(j, r, True)
+            if r["phase"] == PENDING:
+                self._target(j, r, True)
+                r.update(locked=True, phase="ENABLING")
+                self.save(j)
+            else:
+                require(self._target(j,r) == r["isolation"], "目标状态有变化，请人工核对")
             key = "lock/" + r["generation"]
             for node in [self.src, self.dst]:
                 self._step(j, r, "lock", True, lambda:node.store.put(key, True),
                            lambda:node.store.get(key), node)
-            r.update(locked=True, phase="ENABLING")
-            self.save(j)
             self._finish_enable(j, r)
 
     def _finish_enable(self, j, r):

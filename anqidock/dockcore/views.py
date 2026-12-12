@@ -2,7 +2,7 @@
 from .guard import digest
 from .migration import FINAL, PENDING
 
-LANES = {"PREFLIGHT":0, "QUEUED":0, "IMPORTING":1, PENDING:2, "ENABLING":2,
+LANES = {"PREFLIGHT":0, "QUEUED":0, "IMPORTING":1, "RESYNCING":1, PENDING:2, "ENABLING":2,
          "WRITABLE":2, "RECHECKED":2, "CLEANING":2}
 
 
@@ -49,6 +49,8 @@ def job_view(engine, job, target=False):
         row = {k:raw.get(k) for k in ("id","errors","error","mapping","phase","step","percent",
                                      "accepted","snapshot_at","locked","written","new_id","proxy_id")}
         receipt = raw.get("receipt", {})
+        if raw.get("candidate"):
+            row.update(percent=raw["candidate"]["percent"], step=raw["candidate"].get("step","transfer"))
         row.update(lane=LANES.get(raw["phase"], -1), source_db=source["db"],
                    source_root=source["root"], source_proxy=source["proxy_id"],
                    size=source["resources"]["size"], excluded=source["resources"]["excluded"],

@@ -2,7 +2,7 @@
 import secrets
 from contextlib import contextmanager
 
-from . import snapshot, transfer
+from . import channel, snapshot, transfer
 from .guard import Denied, digest, identifier, require
 from .ledger import private_dir
 from .pairing import Gate
@@ -25,7 +25,7 @@ class Migration:
         self.gate = Gate(target.store, target.id)
         self.interrupt = None
         self.chunk_size = 256*1024
-        self._queued = set()
+        self.transport = lambda session:session.receive
 
     def save(self, j):
         j["closed"] = all(r["phase"] in FINAL for r in j["rows"])
@@ -179,13 +179,15 @@ class Migration:
                      for name in ("data.bin", "files.tgz")}
             require(sum(x[1] for x in files.values()) <= expected["size"]*2+1048576,
                     "快照超过预检空间")
-            self.store.put("snapshot/" + gen, dict(files=files, bound=digest(origin), ts=self.store.now()))
+            self.store.put("snapshot/" + gen, dict(files=files, bound=digest(origin),
+                                                  stride=self.chunk_size, ts=self.store.now()))
         def read():
             return self.store.get("snapshot/" + gen, {}).get("bound")
         self._step(j, r, "snapshot", digest(origin), apply, read, self.src)
         manifest = self.store.get("snapshot/" + gen)
         require(manifest and manifest["bound"] == digest(origin), "快照代次已变化")
         r["snapshot_at"] = manifest["ts"]
+        r["stride"] = manifest["stride"]
         return manifest["files"]
 
     def _ship(self, j, r, manifest):
@@ -193,6 +195,13 @@ class Migration:
         source, target = self.src.stage/gen, private_dir(self.dst.stage/gen)
         total = sum(v[1] for v in manifest.values())
         def send():
+            session = channel.Session(self.gate, j["id"], r["id"], gen, manifest, r["stride"])
+            try:
+                stream(session,self.transport(session))
+            finally:
+                session.close()
+
+        def stream(session,post):
             done = 0
             for name, (checksum, size) in manifest.items():
                 path = target/name
@@ -206,14 +215,13 @@ class Migration:
                 with (source/name).open("rb") as f:
                     i = 0
                     while True:
-                        data = f.read(self.chunk_size)
+                        data = f.read(r["stride"])
                         if not data:
                             break
                         self._check(j, "chunk")
                         require(not self.store.get("pause/" + j["id"]), "任务已暂停")
                         if i not in seen:
-                            transfer.receive(path, gen, i, data, transfer.sha256_bytes(data),
-                                             size, checksum, j["quota"], rate_limit_bps=8*1024*1024)
+                            post(session.frame(channel.FILES.index(name),i,data))
                             self._hit("chunk", r["id"])
                         done += len(data)
                         progress = done*100//total
