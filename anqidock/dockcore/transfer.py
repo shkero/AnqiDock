@@ -176,6 +176,9 @@ def _stage_lock(stage_dir: Path) -> Iterator[None]:
             0o600,
         )
         try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise TransferSecurityError("lock must be a private regular file")
             _safe_chmod(lock_file_path, 0o600)
             if os.name == "nt":
                 # Ensure at least 1 byte exists for msvcrt byte-range locking.
@@ -364,6 +367,9 @@ def _validate_site_root(root: _PathLike) -> tuple[Path, str]:
     if _is_filesystem_root(root_path):
         raise TransferSecurityError(f"refusing to operate on filesystem root: {root_path}")
     real_root = os.path.realpath(str(root_path))
+    if (Path(real_root) != root_path.absolute() or os.path.ismount(real_root)
+            or Path(real_root) == Path("/www/wwwroot")):
+        raise TransferSecurityError("site must have a dedicated local directory")
     if _is_filesystem_root(Path(real_root)):
         raise TransferSecurityError(f"refusing to operate on filesystem root: {real_root}")
     return root_path, real_root
@@ -501,6 +507,9 @@ def scan(root: _PathLike) -> dict[str, Any]:
                 continue
 
             if stat.S_ISDIR(mode):
+                if os.path.ismount(full_path):
+                    exceptions[rel_posix] = "mount"
+                    continue
                 if name.lower() in EXCLUDED_DIR_NAMES:
                     excluded.add(rel_posix)
                     continue
@@ -562,6 +571,9 @@ def scan(root: _PathLike) -> dict[str, Any]:
             continue
 
         if stat.S_ISDIR(mode):
+            if os.path.ismount(full_path):
+                exceptions[name] = "mount"
+                continue
             lower = name.lower()
             if lower in EXCLUDED_DIR_NAMES:
                 excluded.add(name)
@@ -1092,11 +1104,13 @@ def _staged_chunks_disk_usage(stage_dir: Path) -> int:
     if not chunks_dir.exists():
         return 0
     total = 0
-    for entry in os.scandir(str(chunks_dir)):
-        if entry.is_symlink():
-            raise TransferSecurityError(f"unexpected symlink in staging chunks: {entry.path}")
-        if entry.is_file(follow_symlinks=False):
-            total += entry.stat(follow_symlinks=False).st_size
+    with os.scandir(str(chunks_dir)) as entries:
+        for entry in entries:
+            # DirEntry.stat() does not supply a reliable link count on Windows.
+            info = os.lstat(entry.path)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise TransferSecurityError("non-private staged chunk")
+            total += info.st_size
     return total
 
 
@@ -1146,8 +1160,8 @@ def receive(
     dest_path = Path(dest)
     if not str(dest_path).strip():
         raise TransferSecurityError("dest path is empty")
-    if os.path.islink(dest_path):
-        raise TransferSecurityError(f"dest must not be a symlink: {dest_path}")
+    if os.path.islink(dest_path) or dest_path.resolve() != dest_path.absolute():
+        raise TransferSecurityError("destination must be a private local path")
     if _is_filesystem_root(dest_path):
         raise TransferSecurityError(f"refusing filesystem root as dest: {dest_path}")
     if dest_path.exists() and dest_path.is_dir():
@@ -1237,6 +1251,9 @@ def receive(
                 "created_at": now,
                 "updated_at": now,
             }
+            # Bind the generation even if the process dies after the first file
+            # was persisted but before its progress record was committed.
+            _write_json_atomic(_state_file_path(stage_dir), state)
         else:
             completed_gens = set(state.get("completed_generations", []))
             if state.get("completed"):
@@ -1286,14 +1303,22 @@ def receive(
 
         # Also enforce actual on-disk staging usage against quota
         staged_disk_bytes = _staged_chunks_disk_usage(stage_dir)
-        if staged_disk_bytes + len(payload) > effective_quota:
+        chunk_path = _chunk_file_path(stage_dir, idx)
+        if chunk_path.exists():
+            # The previous worker may have committed this file but not the index.
+            # Only adopt the exact bytes declared by the same immutable session.
+            if chunk_path.stat().st_size != len(payload) or sha256_file(chunk_path) != actual_chunk_sha:
+                raise TransferIntegrityError("unjournaled chunk differs from retransmission")
+        else:
+            staged_disk_bytes += len(payload)
+        if staged_disk_bytes > effective_quota:
             raise TransferQuotaError(
-                f"staging disk usage ({staged_disk_bytes + len(payload)}) exceeds quota ({effective_quota})"
+                f"staging disk usage ({staged_disk_bytes}) exceeds quota ({effective_quota})"
             )
 
         # Persist chunk file atomically in private staging area
-        chunk_path = _chunk_file_path(stage_dir, idx)
-        _write_bytes_atomic(chunk_path, payload)
+        if not chunk_path.exists():
+            _write_bytes_atomic(chunk_path, payload)
 
         received_chunks[idx_key] = {
             "index": idx,
@@ -1358,7 +1383,7 @@ def _finalize(dest_path: Path, stage_dir: Path, state: dict[str, Any]) -> bool:
             for i in range(num_chunks):
                 meta = received_chunks[str(i)]
                 cpath = _chunk_file_path(stage_dir, i)
-                if os.path.islink(cpath) or not cpath.is_file():
+                if os.path.islink(cpath) or not cpath.is_file() or cpath.stat().st_nlink != 1:
                     raise TransferIntegrityError(
                         f"staged chunk {i} missing or invalid during finalization"
                     )
@@ -1401,11 +1426,13 @@ def _finalize(dest_path: Path, stage_dir: Path, state: dict[str, Any]) -> bool:
             raise TransferSecurityError(f"dest became a symlink before publish: {dest_path}")
 
         if dest_path.exists():
-            if not dest_path.is_file() or sha256_file(dest_path) != expected_full_sha:
+            if not dest_path.is_file() or dest_path.stat().st_nlink != 1 or sha256_file(dest_path) != expected_full_sha:
                 raise TransferIntegrityError("unexpected file at destination")
             tmp_assembled.unlink()
         else:
-            os.replace(str(tmp_assembled), str(dest_path))
+            # Atomic create-only publication, including a race after the existence check.
+            os.link(tmp_assembled, dest_path)
+            tmp_assembled.unlink()
         _safe_chmod(dest_path, 0o600)
     except Exception:
         try:

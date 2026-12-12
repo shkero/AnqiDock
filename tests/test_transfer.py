@@ -150,6 +150,15 @@ class TestScanAndPack(unittest.TestCase):
         self.assertIn("custom_extra", res["exceptions"])
         self.assertIn("config.json", res["exceptions"])
 
+    def test_nested_mount_is_not_scanned(self):
+        root = self.base / "site"
+        external = root / "public" / "uploads"
+        _write(external / "attachment", b"private")
+        with patch.object(os.path, "ismount", side_effect=lambda p: Path(p) == external):
+            report = transfer.scan(root)
+        self.assertFalse(report["manifest"])
+        self.assertEqual(report["exception_reasons"]["public/uploads"], "mount")
+
     def test_empty_data_dir_is_not_an_exception(self) -> None:
         site = self.base / "site_empty_data"
         _write(site / "template/index.html", b"hello")
@@ -452,6 +461,39 @@ class TestChunkedReceive(unittest.TestCase):
         # Unapproved new generation overwrite must fail by default
         with self.assertRaises(transfer.TransferGenerationError):
             transfer.receive(dest, "gen-B", 0, p0, _sha256(p0), total, full_sha, 1024)
+
+    def test_recovery_between_persisted_chunk_and_progress_index(self):
+        dest = self.base / "resumable"
+        sha = _sha256(b"abcdef")
+        args = (dest, "original", 0, b"abc", _sha256(b"abc"), 6, sha, 6)
+        write = transfer._write_json_atomic
+        def lose_index(path, state):
+            if state["received_bytes"]:
+                raise ConnectionError("lost journal update")
+            write(path, state)
+        with patch.object(transfer, "_write_json_atomic", side_effect=lose_index):
+            with self.assertRaises(ConnectionError):
+                transfer.receive(*args)
+        self.assertEqual(transfer.get_receive_status(dest)["received_bytes"], 0)
+        with self.assertRaises(transfer.TransferGenerationError):
+            transfer.receive(dest, "newer", *args[2:])
+        with self.assertRaises(transfer.TransferIntegrityError):
+            transfer.receive(dest, "original", 0, b"bad", _sha256(b"bad"), 6, sha, 6)
+        self.assertFalse(transfer.receive(*args))
+        self.assertTrue(transfer.receive(dest, "original", 1, b"def", _sha256(b"def"), 6, sha, 6))
+        self.assertEqual(dest.read_bytes(), b"abcdef")
+
+    def test_publish_race_never_overwrites_another_destination(self):
+        dest = self.base / "racing"
+        sha = _sha256(b"intended")
+        link = os.link
+        def claim(first, second):
+            Path(second).write_bytes(b"other")
+            link(first, second)
+        with patch.object(os, "link", side_effect=claim):
+            with self.assertRaises(FileExistsError):
+                transfer.receive(dest,"original",0,b"intended",sha,8,sha,8)
+        self.assertEqual(dest.read_bytes(), b"other")
 
     def test_lost_assembly_and_preexisting_file(self):
         from unittest.mock import patch
