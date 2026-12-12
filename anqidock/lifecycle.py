@@ -26,7 +26,7 @@ def lifecycle(action, panel):
         shutil.rmtree(plugin)
         print("已卸载插件并保留私有账本与全部业务资源")
     else:
-        print("AnqiDock 已安装。接收关闭，实机写入待验证。")
+        print("AnqiDock 已安装。可在面板中巡检分站和预览建站清单。")
 
 
 if __name__ == "__main__":

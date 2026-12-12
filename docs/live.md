@@ -96,8 +96,9 @@ from_binary = live.discover(path="/www/wwwroot/anqicms/anqicms", port=8001)
 | `shared_db_user` | `bool` | 扩展 | 数据库账号是否被同实例多站共用（清源阶段严禁连带删账号的直接依据） |
 | `shared_db` / `shared_root` | `bool` | 扩展 | 是否与其他分站或跨实例共用同一数据库 / 同一物理目录 |
 | `external_storage` | `bool` | 扩展 | 子库 `settings.storage` 是否启用非 `local` 外置对象存储 |
-| `non_empty_data` | `bool` | 扩展 | 站点 `data/` 子目录是否非空 |
-| `unexpected_dirs` | `list[str]` | 扩展 | 除 `template/public/cache/data/logs` 外的约定外顶层子目录名列表 |
+| `non_empty_data` | `bool` | 扩展 | `data/` 除本地常规 `statistic/` 目录外是否还有内容 |
+| `unexpected_dirs` | `list[str]` | 扩展 | 非常规目录，含 `data/backup`。本地非链接、非挂载的 `.well-known/` 及 `proxy_cache_dir/` 按常规目录处理 |
+| `extra_files` | `bool` | 扩展 | 非白名单根文件或硬链接，限制迁移，不单独判为运行故障 |
 | `excluded_entries` | `list[str]` | 扩展 | 顶层扫描发现的迁移应排除项（`cache/`、`logs/`、`.user.ini`、`*.log`、`*.sql*`、压缩包） |
 | `custom_proxy_rules` | `bool` | 扩展 | 反代是否包含自定义重写或多 `location` 复杂 Nginx 规则 |
 | `protect_reasons` / `cleanup_guards` | `list[str]` | 扩展 | 触发 `protected` 的脱敏原因清单与清源前置保护提示 |
@@ -106,11 +107,13 @@ from_binary = live.discover(path="/www/wwwroot/anqicms/anqicms", port=8001)
 
 ## 3. 四端对账与「未知绝不猜为缺失」判定矩阵
 
+0.2.0 将运行检查与迁移限制独立投影。空替换项 `{"sub_filter_str":[]}` 不构成自定义规则。透传 `$http_host` 或 `$host` 时，尚无独立正文特征和静态摘要的站点显示未知。当前实机发现不会从响应本身推算证据，也不接受浏览器提供的指纹。
+
 | 维度 (`checks` 下标) | `ok` 条件 | `bad`（确证异常/缺失）条件 | `unknown`（核对失败/未知，强制 `protected=True`）条件 |
 | --- | --- | --- | --- |
 | **0 · 登记** (`websites`) | `status=1`，连接 JSON 与路径有效，库与目录排他，`parent_id` 合法 | `status!=1`；连接 JSON 损坏或库名为空；非本机数据库地址；多站共用同一业务库或目录；`parent_id` 悬空或循环 | 主库自身连接认证失败或超时（此时实例 `db_status="unknown"`，整实例禁判孤儿） |
 | **1 · 库**（子库 + 面板 `databases`） | 子库可连接、`settings.system.base_url` 合法，且已在宝塔 `databases` 表登记 | MySQL `1049`（确证库不存在）；MySQL `1146`（缺 `settings` 表）；`system` 记录缺失/损坏或分站 `base_url` 无效；面板 `databases` 表可读但未登记该库；多站共用库 | MySQL `1044/1045/1142`（账号无权限/认证失败）；连接或查询超时（`2002/2003/2006/2013/TimeoutError`）；缺少 `pymysql`；宝塔 `databases` 表不可读或锁死 |
-| **2 · 反代**（宝塔原生 `proxy` + Nginx 配置） | 唯一命中启用的宝塔 `proxy` 项目，覆盖全部 CMS 绑定域名，上游指向 `127.0.0.1:<实例端口>`，`proxy_host` 锁定为规范域名，且与生效 Nginx 配置一致 | 面板表可读且子库域名已知，但无匹配反代、命中多个反代冲突、反代已停用、域名被非反代站点占用、上游端口不符、`proxy_host` 未锁定（如单域名站残留 `$http_host`）或 Nginx `.conf` 漂移/缺失 | 子库为 `unknown` 或无有效域名导致无法反推反代归属；宝塔 `sites`/`domain` 表不可读；Nginx `vhost` 目录或 `.conf` 无读取权限 |
+| **2 · 反代**（宝塔原生 `proxy` + Nginx 配置） | 唯一命中启用的宝塔 `proxy` 项目，覆盖全部 CMS 绑定域名，上游指向 `127.0.0.1:<实例端口>`，发送规范 Host 或有独立证据验证全部透传入口，且与生效 Nginx 配置一致 | 面板表可读且子库域名已知，但无匹配反代、命中多个反代冲突、反代已停用、域名被非反代站点占用、上游端口不符、固定 Host 不符、入口内容与可信证据不符或 Nginx `.conf` 漂移/缺失 | 透传 Host 缺少独立特征，子库未知或无有效域名，宝塔登记或 Nginx 配置无法读取 |
 | **3 · 目录**（物理目录） | 受控根目录下的真实单层目录，无符号链接，存在 `template/<启用模板>` 与 `public/` | `FileNotFoundError`（确证目录或必需 `template/`、`public/`、`template/<包名>` 不存在）；路径含符号链接/越界/非单层目录；与主站或其他分站共用目录 | 目录、`template/` 或 `data/` 触发 `PermissionError` 或底层 I/O 异常 |
 
 > **防误删铁律**：当实例内存在任一分站 `checks[1] == "unknown"`（或主库不可读）时，指向当前实例端口但暂未被认领的宝塔 `proxy` 项目会在 `evidence` 中显式标记为「因存在未完成核对的子库，严禁判定为孤儿反代」。
