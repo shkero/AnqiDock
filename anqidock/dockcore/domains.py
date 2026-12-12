@@ -12,7 +12,8 @@ from .guard import Denied, require, folder, identifier
 def ascii_host(value):
     require(isinstance(value, str) and 1 <= len(value) <= 512, "域名长度无效")
     try:
-        return idna.encode(value, uts46=True, std3_rules=True).decode().removesuffix(".")
+        host = idna.encode(value, uts46=True, std3_rules=True).decode()
+        return host[:-1] if host.endswith(".") else host
     except UnicodeError:
         raise Denied("域名编码无效") from None
 

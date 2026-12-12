@@ -16,11 +16,12 @@ import re
 import socket
 import ssl
 import time
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 
-FetchResult = tuple[int, Mapping[str, str], bytes]
+# Unlike annotations, this type alias is evaluated at import time on panel Python 3.7.
+FetchResult = Tuple[int, Mapping[str, str], bytes]
 FetchFunc = Callable[[int, str, str, bool], FetchResult]
 
 _LOOPBACK_IP = "127.0.0.1"
