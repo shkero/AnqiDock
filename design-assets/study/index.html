@@ -364,10 +364,17 @@ function show(id,force=false){
  if(cfg.detail==='center'){pop(esc(r.host),`<div data-detail="${id}" class="stack">${detail(r)}</div>`);return}
  remember();
  const closing=opened===r.id&&!force;
- if(closing&&adjusted!==null&&Math.abs(topPos-adjusted)<2)topPos=anchor;
- anchor=topPos;adjusted=null;opened=closing?0:r.id;render(focusRow(id));
+ const autoMoved=opened&&adjusted!==null&&Math.abs(topPos-adjusted)<2;
+ if(!autoMoved)anchor=topPos;
+ if(closing)topPos=anchor;
+ adjusted=null;opened=closing?0:r.id;render(focusRow(id));
  const section=$('.detail');
- if(section){const s=$('.rows'),overflow=section.getBoundingClientRect().bottom-s.getBoundingClientRect().bottom;if(overflow>0){s.scrollTop+=overflow;adjusted=s.scrollTop}}
+ if(section){
+  const s=$('.rows'),box=s.getBoundingClientRect();
+  const maxShift=section.previousElementSibling.getBoundingClientRect().top-box.top;
+  const overflow=section.getBoundingClientRect().bottom-box.bottom;
+  s.scrollTop+=Math.min(maxShift,Math.max(0,overflow));adjusted=s.scrollTop
+ }
 }
 
 function create(){
@@ -413,17 +420,13 @@ function checkPlans(){
 const sourceLines=()=>draft.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
 function plan(){
  const lines=sourceLines();if(lines.length)previewCalls++;
- const prev=[...plans,...editsAwaiting],free=new Set(prev);
+ const prev=[...plans,...editsAwaiting].filter(r=>r.key),free=new Set(prev);
  const next=lines.map((raw,i)=>{try{return {...domain(raw),i}}catch{return {i}}});
  const attach=(r,prior)=>{r.uid=prior.uid;free.delete(prior);Object.assign(r,dirty.get(r.uid))};
  for(const r of next){
   if(!r.key)continue;
   const old=prev.find(p=>free.has(p)&&p.key===r.key);
   if(old)attach(r,old)
- }
- const fresh=next.filter(r=>!r.uid);
- if(fresh.length===1&&free.size===1&&fresh[0].key&&next.every(r=>r.key)&&new Set(next.map(r=>r.key)).size===next.length){
-  const old=[...free][0];if(plans.includes(old)&&lines.length===plans.length)attach(fresh[0],old);
  }
  for(const r of next)if(!r.uid)r.uid=++draftId;
  editsAwaiting=[...free].filter(p=>dirty.has(p.uid));
@@ -442,7 +445,8 @@ function drawPlans(){
  const heads='<div class="map h"><span>站点地址</span><span>绑定域名</span><span>库名与账号</span><span>目录名</span><span>检查结果</span></div>';
  const body=plans.map(r=>`<div class="map ${!editing?'single':''}" data-plan="${r.i}">${!r.key?`<div style="grid-column:span 5" class="bad">第 ${r.i+1} 行 · 请核对完整域名和后缀</div>`:`<div class="stack" style="gap:3px"><b class="wrap">${esc(r.key)}</b><select aria-label="第 ${r.i+1} 行协议" data-index="${r.i}" data-field="scheme"><option ${r.scheme==='https'?'selected':''}>https</option><option ${r.scheme==='http'?'selected':''}>http</option></select></div>${Object.keys(planFields).map(k=>cell(r,k)).join('')}<div class="result">${outcome(r)}</div>`}${btn('remove',ico('close'),'plain',r.i,`aria-label="移除第 ${r.i+1} 行"`)}</div>`).join('');
  $('#results').innerHTML=plans.length?(editing?heads:'')+body:'<div class="empty muted">输入域名后显示建站清单</div>';
- if(editsAwaiting.length)$('#results').insertAdjacentHTML('beforeend',`<div class="error">未匹配的手改项　${editsAwaiting.map(r=>esc(r.key)+' · '+esc(Object.values(dirty.get(r.uid)).join(' / '))).join('、')}　${btn('abandon','放弃这些修改','mini')}</div>`);
+ const candidate=editsAwaiting.length===1&&plans.length===1&&plans[0].key&& !dirty.has(plans[0].uid);
+ if(editsAwaiting.length)$('#results').insertAdjacentHTML('beforeend',`<div class="error">未匹配的手改项　${editsAwaiting.map(r=>esc(r.key)+' · '+esc(Object.values(dirty.get(r.uid)).join(' / '))).join('、')}　${candidate?btn('carry','沿用到 '+esc(plans[0].key),'mini'):''} ${btn('abandon','放弃这些修改','mini')}</div>`);
  if(cfg.preview==='auto'||!$('#source'))buttons();
 }
 function buttons(){
@@ -507,12 +511,17 @@ function refresh(id=0,auto=false){
 function verify(ids,batch=false){
  reviewBatch=batch;
  if(cfg.mode==='read'||!ids.length)return;
- ids.forEach(id=>{if(sim.has(id))detect(id)});review=ids.map(finding).filter(Boolean);
+ let changed=0;
+ ids.forEach(id=>{if(sim.has(id))changed+=detect(id)});review=ids.map(finding).filter(Boolean);
+ if(changed){remember();render()}
+ if(!batch&&review.length===1&&review[0].state!=='ready'){
+  if(modal.open)modal.close();show(review[0].id,true);return
+ }
  const good=review.filter(r=>r.state==='ready'),skipped=review.length-good.length;
  const content=`<div class="stack">${review.map(r=>`<div class="between">${batch?`<input type="checkbox" checked data-review="${r.id}" aria-label="启用 ${esc(r.host)}">`:''}<div class="wrap" style="flex:1"><b>${esc(r.url)}</b><p>${esc(r.db)}　·　${esc(r.root)}</p></div>${fmtState(r)}</div>`).join('')}
- ${skipped?`<div class="error">${skipped} 站未通过，请返回核对后重新选择。</div>`:''}
+ ${skipped?`<div class="error">${skipped} 站状态已变化。取消勾选后可继续启用其余站点。</div>`:''}
  <div class="note">将刷新 anqicms (:8001) 的路由，可能短暂影响同实例其他站点。验站通过后开放反代。</div></div>`;
- pop('核对启用范围',content,btn('activate','启用 '+good.length+' 站','primary','',dis(skipped||!good.length)),false,batch?'仅含当前结果中的待启用站点':'已核对文件、业务表和地址');
+ pop('核对启用范围',content,btn('activate',skipped?'请核对变化':'启用 '+good.length+' 站','primary','',dis(skipped||!good.length)),false,batch?'仅含当前结果中的待启用站点':'已核对文件、业务表和地址');
 }
 function activate(){
  if(reviewBatch)review=review.filter(r=>$('[data-review="'+r.id+'"]')?.checked);
@@ -584,6 +593,11 @@ async function act(a,id,b){
  case 'sample':clearTimeout(previewTimer);editing=true;draft='liulan.com.cn\nhuamu.cn\nshop.qiushan.cn';openBuilder();break;
  case 'next':clearTimeout(previewTimer);pop('核对建站清单','<div id="results"></div>','',true);plan();break;
  case 'prev':openBuilder();break;
+ case 'carry':{
+  const old=editsAwaiting[0],r=plans[0];
+  if(!r?.key||!old||plans.length!==1||editsAwaiting.length!==1)break;
+  r.uid=old.uid;Object.assign(r,dirty.get(r.uid));editsAwaiting=[];previewCalls++;checkPlans();drawPlans();break
+ }
  case 'abandon':for(const r of editsAwaiting)dirty.delete(r.uid);editsAwaiting=[];drawPlans();break;
  case 'remove':{
   dirty.delete(plans[n].uid);
@@ -639,8 +653,10 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
  if(e.target.hasAttribute('data-review')){
-  const count=$$('[data-review]:checked').length;
-  const go=$('[data-act=activate]');go.disabled=!count||review.some(r=>r.state!=='ready');go.textContent='启用 '+count+' 站'
+  const selected=review.filter(r=>$('[data-review="'+r.id+'"]')?.checked);
+  const blocked=selected.some(r=>r.state!=='ready');
+  const go=$('[data-act=activate]');go.disabled=!selected.length||blocked;
+  go.textContent=blocked?'请核对变化':'启用 '+selected.length+' 站'
  }
  if(['stop','dns'].includes(e.target.id))$('.dfoot .primary').disabled=!e.target.checked
 });

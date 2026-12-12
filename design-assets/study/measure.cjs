@@ -69,6 +69,8 @@ const test=async()=>{
   });
   const rect=document.querySelector('dialog[open]')?.getBoundingClientRect();
   const d=document.querySelector('[data-detail]')?.getBoundingClientRect();
+  const inline=document.querySelector('.detail');
+  const fits=inline?d.top>=box.top-.5&&d.bottom<=box.bottom+.5:!d||d.top>=0&&d.bottom<=innerHeight;
   const area=shown.filter(el=>{
    if(!rect)return true;
    const r=el.getBoundingClientRect();return r.bottom<=rect.top||r.top>=rect.bottom
@@ -76,7 +78,7 @@ const test=async()=>{
   return {clicks:trace.clicks.slice(),edits:trace.edits,fullRows:area.length,scroll:document.querySelector('.rows')?.scrollTop||0,
    firstId:shown[0]?.dataset.row,focus:document.activeElement.closest('[data-row]')?.dataset.row||document.activeElement.id||document.activeElement.dataset.act||document.activeElement.tagName,
    pathWidth:Math.round(document.querySelector('.path')?.getBoundingClientRect().width||0),
-   panelHeight:Math.round(d?.height||0),visible:!d||d.top>=0&&d.bottom<=innerHeight,
+   panelHeight:Math.round(d?.height||0),visible:fits,
    checks:lab.metrics().previewCalls,reads:lab.metrics().readCount};
  });
  const record=async(task,variant,fields={})=>{const s={task,variant,...await inspect(),...fields};samples.push(s);return s};
@@ -115,6 +117,13 @@ const test=async()=>{
   await at('[data-row="3"] .name').click();
   await record('two-details',detail);
  }
+ await reset();
+ await page.evaluate(()=>document.querySelector('.rows').scrollTop=114);
+ const name=id=>at('[data-row="'+id+'"] .name').click();
+ await name(20);await name(19);await name(19);
+ ok((await inspect()).scroll===114,'adjacent-at-fold-restores-origin');
+ await name(20);await click('inspect',20);await name(20);
+ ok((await inspect()).scroll===114,'recheck-at-fold-restores-origin');
  for(const input of ['multi','single']){
   for(const many of [false,true]){
    await reset({input});
@@ -233,10 +242,16 @@ const test=async()=>{
  ok(await at(btn('build')).isDisabled(),'normalized-collision-both-rows');
  await reset();await prepare('shnaghe.cn');await page.fill(db(0),'personal_db');
  await page.waitForSelector('[data-act=build]:enabled');
- await page.fill('#source','shanghe.cn');await page.waitForSelector('[data-plan] b:text("www.shanghe.cn")');
- ok(await page.inputValue(db(0))==='personal_db','rename-preserves-edit');
- await page.fill('#source','chunshan.cn\\nbeichuan.cn');await page.waitForSelector('[data-act=abandon]');
- ok(await at(btn('build')).isDisabled(),'ambiguous-edits-block-submit');
+ await page.fill('#source','shanghe.');await page.waitForSelector('[data-act=abandon]');
+ await page.fill('#source','shanghe.cn');await page.waitForSelector('[data-act=carry]');
+ ok(await page.inputValue(db(0))==='shanghe_cn'&&await at(btn('build')).isDisabled(),'rename-blocks-unconfirmed-edits');
+ await click('carry');ok(await page.inputValue(db(0))==='personal_db','rename-preserves-edit-after-confirmation');
+ await page.fill('#source','chunshan.cn\nbeichuan.cn');await page.waitForSelector('[data-act=abandon]');
+ ok(await page.locator('[data-plan]').count()===2&&await at(btn('build')).isDisabled(),'ambiguous-edits-block-submit');
+ await reset();await prepare('tianxi.cn\nbeichuan.cn');await page.fill(db(0),'personal_db');
+ await page.waitForSelector('[data-act=build]:enabled');
+ await page.fill('#source','beichuan.cn\nchunshan.cn');await page.waitForSelector('[data-act=abandon]');
+ ok(await page.inputValue(db(1))==='chunshan_cn'&&await at(btn('build')).isDisabled(),'deletion-insertion-does-not-reassign');
  await reset();await prepare('yuehe.cn');await page.fill('#source','xinhu.cn');
  ok(await at(btn('build')).isDisabled(),'stale-preview-disabled');
  await click('close');await page.waitForTimeout(350);
@@ -261,6 +276,14 @@ const test=async()=>{
  await at('[data-row="6"] .name').click();const openBefore=await inspect();
  await back({6:'diff'});const openAfter=await inspect();
  ok(openAfter.scroll===openBefore.scroll&&(await byId(6)).state==='diff'&&await at('[data-detail="6"]').isVisible(),'return-does-not-reorder-open-row');
+ await reset({refresh:'manual'});await back({6:'diff'});await click('reviewbatch');
+ ok(await at(btn('activate')).isDisabled(),'stale-batch-review-stops');
+ await click('close');
+ ok((await at('[data-row="6"]').innerText()).includes('地址不符'),'stale-review-cancel-renders-difference');
+ await reset({refresh:'manual'});await back({6:'diff'});await click('reviewbatch');await page.uncheck('[data-review="6"]');
+ await click('activate');ok((await byId(7)).state==='ok'&&(await byId(6)).state==='diff','changed-row-explicit-exclusion');
+ await reset({refresh:'manual'});await back({6:'diff'});await click('enable',6);
+ ok(await at('[data-detail="6"] .error').isVisible()&&!(await at('#modal').isVisible()),'single-stale-shows-difference');
  await reset();await click('reviewbatch');await page.uncheck('[data-review="7"]');await click('activate');
  ok((await byId(6)).state==='ok'&&(await byId(7)).state==='ready','review-exclude-one');
  await reset();await page.fill('#query','yunwei');ok(await page.locator('[data-act=reviewbatch]').count()===0,'no-hidden-batch-selection');
@@ -272,6 +295,15 @@ const test=async()=>{
  for(const [width,height] of [[1200,900],[1024,640],[800,540],[390,740]]){
   await page.setViewportSize({width,height});await reset();
   const before=await inspect();
+  await actRow('more',5);
+  const short=await page.evaluate(()=>{
+   const box=document.querySelector('.rows').getBoundingClientRect();
+   const row=document.querySelector('[data-row="5"]').getBoundingClientRect();
+   const e=document.querySelector('[data-detail="5"] .error').getBoundingClientRect();
+   return {rowVisible:row.top>=box.top-.5&&row.bottom<=box.bottom+.5,firstErrorVisible:e.top>=box.top&&e.top<box.bottom}
+  });
+  ok(short.rowVisible&&short.firstErrorVisible,'short-window-error-start-'+width);
+  await reset();
   await prepare(Array.from({length:20},(_,i)=>'study'+i+'.cn').join('\n'));
   const g=await page.evaluate(()=>{
    const rect=q=>document.querySelector(q).getBoundingClientRect();
@@ -279,7 +311,7 @@ const test=async()=>{
    const pre=a.top;s.scrollTop=s.scrollHeight;
    return {dx:Math.round(m.left+m.width/2-innerWidth/2),dy:Math.round(m.top+m.height/2-innerHeight/2),bodyScroll:s.scrollTop,footerShift:rect('[data-act=build]').top-pre,actionVisible:a.bottom<=innerHeight&&a.left>=0&&a.right<=innerWidth,overflow:s.scrollWidth-s.clientWidth}
   });
-  geometry.push({width,height,fullRows:before.fullRows,...g});
+  geometry.push({width,height,fullRows:before.fullRows,...short,...g});
   ok(g.dx===0&&g.dy===0&&g.footerShift===0&&g.bodyScroll>0&&g.actionVisible&&g.overflow===0,'center-fixed-actions-'+width)
  }
  assert.deepEqual(errors,[]);
