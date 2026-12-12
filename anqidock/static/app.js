@@ -93,6 +93,7 @@
   }
   function modal(title, body, label="", onConfirm=null, options={}) {
     clearTimeout(expiryTimer);
+    $(".toast").hidden=true;
     modalAction = onConfirm;
     if (!dialog.open) returnFocus=document.activeElement;
     dialog.className = options.wide?"wide":"";
@@ -209,7 +210,7 @@
     const create=state.writable?"新建分站":"预览建站";
     return `<div class="toolbar"><div class="filters">${scope}</div>
       <div class="tools">${c.query?`<small>匹配 ${shown.length} 站</small>`:""}${search("query",c.query,"域名或数据库")}
-      ${state.writable && ready>1?btn("readyBatch","批量启用 "+ready,"btn blue",disabled(stale||!inst.running)):""}
+      ${state.writable && ready>1?btn("readyBatch","批量启用 "+ready,"btn blue",'id="ad-ready-batch" '+disabled(stale||!inst.running)):""}
       ${btn("refresh",icon("refresh")+"巡检")}${btn("create",icon("plus")+create,"btn primary",disabled(stale||!inst.running))}</div></div>
       ${stale?notice("巡检失败，仍显示 "+t(state.inspected)+" 的结果。请重新巡检。",true):""}
       ${inst.db_status==="unknown"?notice("无法核对主库登记，请检查数据库连接和权限。",true):""}
@@ -258,7 +259,7 @@
       <span class="db trunc" title="${esc(s.db)}">${esc(s.db)}</span><span class="path trunc" title="${esc(s.root)}">${esc(s.root)}</span>
       <span class="status ${tone}">${icon(tone==="bad"?"warn":tone==="good"?"tick":"clock")}<span class="trunc">${status}</span>${more>0?"+"+more:""}</span>
       ${btn(next,action+(next==="expand"?icon("right"):""),"operate "+(action==="详情"?"muted":"blue"),
-        `aria-expanded="${expanded}" aria-label="${action} ${esc(domain)}" data-id="${s.id}" ${disabled(next==="readySite"&&(stale||!instance().running))}`)}</div>`;
+        `id="ad-action-${s.id}" aria-expanded="${expanded}" aria-label="${action} ${esc(domain)}" data-id="${s.id}" ${disabled(next==="readySite"&&(stale||!instance().running))}`)}</div>`;
     if (!expanded) return html;
     const copy=(label,key)=>`<div class="inline ad-kv"><small>${label}</small><span>${esc(s[key])}</span>${btn("copy",icon("copy"),"muted",`title="复制${label}" aria-label="复制${label}" data-id="${s.id}" data-key="${key}"`)}</div>`;
     const checks=s.checks.map((x,i)=>labels[i]+" "+({ok:"正常",bad:"异常",unknown:"未知"}[x]||"未知")).join("　");
@@ -458,7 +459,7 @@
     modal(state.writable?"新建分站":"预览建站",`
       <textarea id="ad-domains" rows="3" autofocus aria-label="域名清单" placeholder="每行一个域名，可批量粘贴" autocomplete="off" spellcheck="false"></textarea>
       <div id="ad-preview"></div>
-      <small>目录 /www/wwwroot/　·　反代 127.0.0.1:${instance().port}（停用）</small>`,
+      <small class="ad-plan-meta">目录 /www/wwwroot/　·　反代 127.0.0.1:${instance().port}（停用）</small>`,
       state.writable?"创建分站":"",()=>submitPlan(builder.plan),{wide:true,disabled:true});
     if (!state.writable) field("action-note").textContent="仅预览 · 全机占用未核实";
     field("domains").focus();
@@ -478,18 +479,30 @@
       try {
         // Keep manual fields with their draft across reordering. A replacement URL
         // cannot inherit a removed row's overrides without an explicit decision.
-        const prev=new Map(b.lines.map((line,i)=>[line,b.keys[i]]));
-        const keys=lines.map(line=>prev.get(line));
+        const prev=new Map();
+        b.lines.forEach((line,i)=>{
+          if (!prev.has(line)) prev.set(line,[]);
+          prev.get(line).push(b.keys[i]);
+        });
+        const keys=lines.map(line=>prev.get(line)?.shift());
         const items=lines.map((url,i)=>({url,...b.edits.get(keys[i])}));
-        let plan=lines.length?await rpc("plan",{...scope(),items}):{rows:[]};
+        let plan=lines.length?await rpc("plan",{...scope(),inventory:b.inventory,items}):{rows:[]};
         if (!current()) return;
-        const next=plan.rows.map(row=>row.domain);
+        // Distinct rows can normalize to the same domain. Only carry an edit
+        // across a spelling change when both sides are unambiguous.
+        const next=plan.rows.map(({domain},i)=>{
+          if (keys[i]?.domain===domain && keys[i]) return keys[i];
+          const prior=[...b.edits.keys()].filter(k=>k.domain===domain);
+          if (prior.length===1 && plan.rows.filter(r=>r.domain===domain).length===1) return prior[0];
+          return {domain};
+        });
         if (next.some((key,i)=>key!==keys[i] && b.edits.has(key))) {
-          plan=await rpc("plan",{...scope(),items:lines.map((url,i)=>({url,...b.edits.get(next[i])}))});
+          plan=await rpc("plan",{...scope(),inventory:plan.inventory,items:lines.map((url,i)=>({url,...b.edits.get(next[i])}))});
           if (!current()) return;
         }
+        b.inventory=plan.inventory||b.inventory;
         b.orphan=[...b.edits.keys()].filter(k=>!next.includes(k));
-        b.added=next.filter(k=>k && !b.keys.includes(k) && !b.edits.has(k));
+        b.added=b.orphan.length?next.filter(k=>k.domain && (!b.keys.includes(k)||b.added.includes(k)) && !b.edits.has(k)):[];
         b.lines=lines;
         b.keys=next;
         const problems=plan.rows.filter(row=>row.errors.length).length;
@@ -512,17 +525,17 @@
   }
   function drawPlan(b,rows) {
     const area=field("preview"), active=document.activeElement, body=$(".body",dialog);
-    const pos=body.scrollTop, left=area.scrollLeft;
+    const pos=body.scrollTop, left=area.scrollLeft, cursorLeft=active.scrollLeft;
     const restore=area.contains(active) && active.id, start=active.selectionStart, end=active.selectionEnd;
-    const warning=b.orphan.length?`<div class="notice error"><span>未匹配的手改项　${b.orphan.map(esc).join("、")}</span>
-      ${b.orphan.length===1 && b.added.length===1?btn("adopt","沿用到 "+esc(b.added[0]),"text"):""}
+    const warning=b.orphan.length?`<div class="notice error"><span>未匹配的手改项　${b.orphan.map(k=>esc(k.domain)).join("、")}</span>
+      ${b.orphan.length===1 && b.added.length===1?btn("adopt","沿用到 "+esc(b.added[0].domain),"text"):""}
       ${btn("discard","放弃这些修改","text")}</div>`:"";
     const cols=["站点地址","绑定域名","库名与账号","目录名"];
     area.innerHTML=warning+(rows.length?`<div class="ad-map ad-map-head">${cols.map(x=>"<span>"+x+"</span>").join("")}</div>`:"")+
       rows.map((r,i)=>{
         const remove=btn("removeLine",icon("close"),"muted",`data-id="${i}" aria-label="移除第 ${i+1} 行"`);
         if (!r.domain) return `<div class="ad-map invalid"><span class="bad">第 ${i+1} 行　${esc(r.fields.url)}</span>${remove}</div>`;
-        const edits=b.edits.get(r.domain)||{};
+        const edits=b.edits.get(b.keys[i])||{};
         const cell=(key,col)=>{
           const v=edits[key]??r[key], issue=r.fields[key];
           const attrs=`id="ad-${key}-${i}" data-index="${i}" data-prop="${key}" aria-label="第 ${i+1} 行${cols[col]}" aria-invalid="${!!issue}"`;
@@ -536,7 +549,10 @@
     if (restore) {
       const fresh=$("#"+restore,area);
       fresh?.focus({preventScroll:true});
-      if (fresh && typeof start==="number") fresh.setSelectionRange(start,end);
+      if (fresh && typeof start==="number") {
+        fresh.setSelectionRange(start,end);
+        fresh.scrollLeft=cursorLeft;
+      }
     }
     body.scrollTop=pos;
     area.scrollLeft=left;
@@ -544,9 +560,10 @@
   function editDraft(action,id) {
     const b=builder;
     if (action==="removeLine") {
-      const lines=b.lines.filter((_,i)=>i!==id);
-      if (b.keys.indexOf(b.keys[id])===b.keys.lastIndexOf(b.keys[id])) b.edits.delete(b.keys[id]);
-      field("domains").value=lines.join("\n");
+      b.edits.delete(b.keys[id]);
+      b.keys.splice(id,1);
+      b.lines.splice(id,1);
+      field("domains").value=b.lines.join("\n");
     } else if (action==="adopt" || action==="discard") {
       if (action==="adopt") b.edits.set(b.added[0],b.edits.get(b.orphan[0]));
       for (const k of b.orphan) b.edits.delete(k);
@@ -587,6 +604,7 @@
   async function reviewActivation(ids) {
     const plan=await rpc("review_activation",{uid,ids});
     await refresh();
+    if (ids.length>1 && !field("ready-batch")) field("row-"+ids[0])?.focus({preventScroll:true});
     const chosen=()=>$$(".ad-activate:checked",dialog).map(el=>Number(el.value));
     const sync=()=>{
       const ids=chosen(), confirm=$('[data-a="confirm"]',dialog);
@@ -602,7 +620,15 @@
     modal("核对启用清单",rows.join("")+notice("将刷新 :"+plan.port+" 的路由，涉及 "+plan.neighbors+" 个在用站点。仅开放验站通过的反代。"),
       "启用",async()=>{
         const ids=chosen();
-        const result=await rpc("activate",{...approval(plan),ids});
+        let result;
+        $$(".ad-activate",dialog).forEach(el=>el.disabled=true);
+        $('[data-a="confirm"]',dialog).disabled=true;
+        try { result=await rpc("activate",{...approval(plan),ids}); }
+        catch (err) {
+          modalAction=null;
+          await refresh();
+          throw err;
+        }
         close();await refresh();
         if (result.failed.length) expandSite(result.failed[0],true);
         toast("已启用 "+result.enabled.length+" 站"+(result.failed.length?"，"+result.failed.length+" 站待处理":""));

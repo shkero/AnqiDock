@@ -180,12 +180,16 @@
 #anqidock dialog .body { padding:2px 22px 18px; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere }
 #anqidock dialog textarea { width:100%; display:block; resize:vertical; font-size:14px; max-height:35vh }
 #anqidock #ad-preview:empty { display:none }
+#anqidock .ad-plan-meta { display:block }
+#anqidock #ad-preview[inert] { opacity:.65 }
+#anqidock dialog [role=alert] { margin-bottom:0 }
 #anqidock .ad-map { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) minmax(0,.91fr) minmax(0,1fr) 22px; align-items:start; gap:10px; padding:10px 8px; border-bottom:1px solid var(--line); font-size:13px }
 #anqidock .ad-map-head { position:sticky; top:-2px; background:var(--soft); color:var(--sub); z-index:1 }
 #anqidock .ad-map.invalid span { grid-column:1/-2 }
 #anqidock .ad-map button { align-self:center; height:30px }
-#anqidock .ad-map input { width:100% }
+#anqidock .ad-map input { width:100%; padding-inline:8px }
 #anqidock .ad-map select { flex:none; padding-inline:6px }
+#anqidock .ad-map input, #anqidock .ad-map select { scroll-margin-block:46px 10px }
 #anqidock .ad-map [aria-invalid=true] { border-color:var(--warn); background:#fffaf5 }
 #anqidock .ad-map small { display:block; margin-top:4px; font-size:12px }
 #anqidock .ad-map .inline { min-height:34px }
@@ -200,8 +204,9 @@
   #anqidock .ad-map div:has(>[data-prop=hosts])::before { content:"绑定域名" }
   #anqidock .ad-map div:has(>[data-prop=db])::before { content:"库名与账号" }
   #anqidock .ad-map div:has(>[data-prop=dir])::before { content:"目录名" }
-  #anqidock .ad-map .inline { flex-wrap:wrap }
+  #anqidock .ad-map .inline { flex-wrap:wrap; gap:3px }
   #anqidock .ad-map > div:nth-child(4) { grid-column:2 }
+  #anqidock .ad-map > div:nth-child(3) { grid-column:1 }
 }
 #anqidock dialog .secret { user-select:all; color:var(--ink); word-break:break-all; font-family:monospace; font-size:16px; padding:15px; background:var(--soft); border-radius:8px }
 #anqidock .toast { position:absolute; z-index:12; top:66px; left:50%; transform:translateX(-50%); background:#242529; color:white; padding:9px 16px; border-radius:9px; box-shadow:0 4px 22px #24252922; max-width:95% }

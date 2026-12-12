@@ -4,11 +4,42 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from anqidock.dockcore import live
+from anqidock.dockcore import live, transfer
 from anqidock.dockcore.views import catalog
 
 
 class CatalogTests(unittest.TestCase):
+    def test_extra_root_material_limits_migration_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp).resolve()
+            root = parent / "demo.cn"
+            for name in ("template/default", "public", ".well-known", "proxy_cache_dir", "data/statistic"):
+                (root / name).mkdir(parents=True)
+            (root / "robots.txt").write_text("test")
+            (root / "data/statistic/visits").write_text("ignored")
+            def inspect():
+                return live._reconcile_site_directory(
+                    site_id=2, raw_root=str(root), instance_real_dir=str(parent / "cms"),
+                    template="default", template_known=True,
+                    allowed_roots=(str(parent),), single_level_roots=(str(parent),))
+
+            self.assertFalse(inspect()["extra_files"])
+            scan = transfer.scan(root)
+            self.assertEqual(list(scan["manifest"]), ["robots.txt"])
+            self.assertFalse(scan["exceptions"])
+            (root / "operator-notes").write_text("private")
+            directory = inspect()
+            self.assertTrue(directory["extra_files"])
+            self.assertEqual(directory["state"], "ok")
+            row = dict(id=2, checks=["ok"] * 4, extra_files=True)
+            site = catalog(dict(instances=[dict(id="inst", name="cms", running=True,
+                                                port=8001, sites=[row])]), 1)["instances"][0]["sites"][0]
+            self.assertFalse(site["bad"])
+            self.assertFalse(site["eligible"])
+            self.assertTrue(site["review_needed"])
+            (root / "data/backup").mkdir()
+            self.assertEqual(transfer.scan(root)["exceptions"], ["data", "operator-notes"])
+
     def proxy(self, domain, host, port=8001, reference=None, replacements=None):
         rules, custom = live._extract_proxy_rules_from_config(
             dict(proxy_pass=f"http://127.0.0.1:{port}", proxy_host=host,

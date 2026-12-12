@@ -150,6 +150,17 @@ class FinishedSiteTests(unittest.TestCase):
             self.activate(plan, [a])
         self.assertFalse(self.node.state()["proxies"][str(self.site(a)["proxy_id"])]["enabled"])
 
+    def test_neighbor_mapping_changed_with_same_count(self):
+        sid, = self.prepare("xianglan.cn")
+        self.supply(sid)
+        plan = self.call("review_activation", ids=[sid])
+        self.node.mutate(lambda state: state["instances"][self.uid]["records"]["2"]
+                         ["hosts"].append("extra.demo.cn"))
+        with self.assertRaisesRegex(Denied, "同实例"):
+            self.activate(plan, [sid])
+        self.assertEqual(self.site(sid)["stage"], "ready")
+        self.assertFalse(self.node.instance(self.uid)["restarts"])
+
     def test_interrupted_prepare_and_race(self):
         self.node.faults.update(prepare=1, lost_ack=True)
         plan = self.call("plan", items=["shouxin.cn", "shanlu.com.cn"])

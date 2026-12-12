@@ -451,9 +451,13 @@ def _hash_fd(fd: int, expected_size: Optional[int] = None) -> tuple[str, int]:
     return h.hexdigest(), total
 
 
-def _is_dir_non_empty(dir_path: str) -> bool:
+def has_extra_data(dir_path: str) -> bool:
+    """Only the local CMS statistics directory is routine under data/."""
     with os.scandir(dir_path) as it:
-        for _ in it:
+        for entry in it:
+            if (entry.name == "statistic" and entry.is_dir(follow_symlinks=False)
+                    and not entry.is_symlink() and not os.path.ismount(entry.path)):
+                continue
             return True
     return False
 
@@ -578,7 +582,7 @@ def scan(root: _PathLike) -> dict[str, Any]:
                 exceptions[name] = "mount"
                 continue
             lower = name.lower()
-            if lower in EXCLUDED_DIR_NAMES:
+            if lower in EXCLUDED_DIR_NAMES or name in {".well-known", "proxy_cache_dir"}:
                 excluded.add(name)
                 continue
             if name in ALLOWED_TOP_DIRS:
@@ -590,7 +594,7 @@ def scan(root: _PathLike) -> dict[str, Any]:
                 continue
             if lower == "data":
                 try:
-                    if _is_dir_non_empty(full_path):
+                    if has_extra_data(full_path):
                         exceptions[name] = "non_empty_data"
                     else:
                         excluded.add(name)

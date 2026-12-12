@@ -41,6 +41,12 @@ class LocalPlans:
         actual = self.node.inspect(self.node.state(), inst, row)
         return [repair_plan(actual, inst["port"])]
 
+    @staticmethod
+    def _impact(inst):
+        active = {sid: {k: row[k] for k in ("id", "domain", "hosts", "db", "root", "scheme")}
+                  for sid, row in inst["records"].items() if row["enabled"]}
+        return len(active), digest(active)
+
     def _issue(self, uid, rows, kind, site=None):
         job = secrets.token_hex(12)
         inst = self.node.instance(uid)
@@ -49,7 +55,7 @@ class LocalPlans:
             port=inst["port"], expires=self.store.now() + 300, finished=False,
         )
         if kind == "activate":
-            plan["neighbors"] = sum(r["enabled"] for r in inst["records"].values())
+            plan["neighbors"], plan["impact"] = self._impact(inst)
         plan["hash"] = digest(plan)
         self.store.put("local/" + job, plan)
         return plan
@@ -154,8 +160,8 @@ class LocalPlans:
             require(all(r["ready"] and r == current.get(r["id"]) for r in rows),
                     "站点内容或范围已变化，请重新检查")
             inst = self.node.instance(uid)
-            require(sum(r["enabled"] for r in inst["records"].values()) == plan["neighbors"],
-                    "同实例站点范围已变化，请重新检查")
+            impact = plan["neighbors"], plan["impact"]
+            require(self._impact(inst) == impact, "同实例站点范围已变化，请重新检查")
             sample = self.node.sample_neighbors(uid, ids)
             self.store.event(job, 1, 0, "enable", "intent", rows)
             # One explicit consent authorizes one batch, never a second attempt or an expanded scope.
@@ -173,6 +179,7 @@ class LocalPlans:
                     self.store.event(job, 1, sid, "verify", "failed", r)
             self.node.neighbors(uid, sample)
             require(rows == self._candidates(uid, ids), "验站期间资源已变化，未开放反代")
+            require(self._impact(self.node.instance(uid)) == impact, "同实例站点范围已变化，未开放反代")
             self.node.commit_activation(uid, passed, failed, sample)
             self.store.event(job, 1, 0, "enable", "verified", passed)
             return dict(enabled=passed, failed=failed)

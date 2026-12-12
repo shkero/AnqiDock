@@ -358,6 +358,14 @@ async function compactAndLatency(browser) {
   release();await sent;
   await p.waitForLoadState("networkidle");
   assert.equal(await p.inputValue("#ad-db-0"),"new_demo_cn");
+  await p.fill("#ad-domains","dup.cn\nwww.dup.cn");
+  await waitText(p,"2 行需修改");
+  await p.fill("#ad-db-1","override_2");
+  await p.waitForFunction(()=>document.querySelector("#ad-action-note").textContent==="2 行需修改");
+  assert.equal(await p.inputValue("#ad-db-0"),"dup_cn");
+  await click(p,"removeLine");
+  await p.waitForFunction(()=>!document.querySelector("dialog [data-a=confirm]").disabled);
+  assert.equal(await p.inputValue("#ad-db-0"),"override_2");
   await p.close();
 }
 

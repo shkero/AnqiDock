@@ -2106,7 +2106,10 @@ def _reconcile_site_directory(
             "issues": [f"站点目录扫描失败 ({display_root})"],
         }
 
+    from .transfer import _is_allowed_root_static_file, _is_excluded_filename
+
     seen_dirs: dict[str, os.DirEntry[str]] = {}
+    extra_files = False
     check_state = "ok"
 
     for entry in top_entries:
@@ -2144,8 +2147,18 @@ def _reconcile_site_directory(
             elif site_id != 1 and low not in _EXPECTED_SUBSITE_DIRS:
                 unexpected_dirs.append(name)
         else:
-            if low == ".user.ini" or low.endswith(".log") or _ARCHIVE_OR_DUMP_RE.search(low):
+            if _is_excluded_filename(name) or _ARCHIVE_OR_DUMP_RE.search(low):
                 excluded_entries.append(name)
+            elif site_id != 1:
+                try:
+                    # Windows DirEntry.stat() can return zero for st_nlink.
+                    info = os.stat(entry.path, follow_symlinks=False)
+                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                            or not _is_allowed_root_static_file(name)):
+                        extra_files = True
+                except OSError:
+                    check_state = "unknown" if check_state == "ok" else check_state
+                    issues.append("根目录文件属性未能核实。")
 
     # Check required template/ and public/ directories.
     for req_dir in ("template", "public"):
@@ -2212,6 +2225,7 @@ def _reconcile_site_directory(
         "real_root": real_path,
         "protected_violation": has_symlink or (check_state == "unknown"),
         "non_empty_data": non_empty_data,
+        "extra_files": extra_files,
         "unexpected_dirs": sorted(unexpected_dirs),
         "excluded_entries": sorted(excluded_entries),
         "has_symlink": has_symlink,
@@ -2891,6 +2905,7 @@ def _reconcile_single_instance(
                 "shared_root": shared_root,
                 "external_storage": external_storage,
                 "non_empty_data": dir_res["non_empty_data"],
+                "extra_files": dir_res.get("extra_files", False),
                 "unexpected_dirs": dir_res["unexpected_dirs"],
                 "excluded_entries": dir_res["excluded_entries"],
                 "protect_reasons": dedup_reasons,

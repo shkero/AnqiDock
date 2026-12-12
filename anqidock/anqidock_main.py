@@ -5,6 +5,7 @@ import json
 import secrets
 import sys
 import time
+from threading import Lock
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,6 +33,34 @@ from .dockcore.views import catalog
 
 PRIVATE = Path("/www/server/panel/data/anqidock")
 LOCK = "当前面板仅支持巡检和预览。"
+
+
+# One short-lived inventory per open preview. Keep names only, never discovery
+# records, CMS settings, connection details or a reusable authorization token.
+_INVENTORIES = {}
+_INVENTORY_LOCK = Lock()
+
+
+def _preview_inventory(data, known=None):
+    key = data.get("inventory")
+    scope = (data.get("uid"), data.get("path"), data.get("port"))
+    with _INVENTORY_LOCK:
+        now = time.monotonic()
+        for expired in [k for k, value in _INVENTORIES.items() if value[0] <= now]:
+            del _INVENTORIES[expired]
+        if known is None:
+            entry = _INVENTORIES.get(key) if isinstance(key, str) else None
+            return entry[2] if entry and entry[1] == scope else None
+        if len(_INVENTORIES) >= 8:
+            del _INVENTORIES[next(iter(_INVENTORIES))]
+        key = secrets.token_hex(16)
+        _INVENTORIES[key] = (now + 30, scope, known)
+        return key
+
+
+def _preview_rows(data, known, key):
+    return dict(rows=preview(data["items"], known), inventory=key,
+                notice="仅核对本批与已发现的登记 · 全机占用未核实")
 
 
 def _management(request, session):
@@ -75,6 +104,10 @@ def _dispatch(op, data):
     result = dict(mode="panel", writable=False, now=now, jobs=[], windows=[], notice=LOCK)
     if op == "poll":
         return result
+    if op == "plan" and "site" not in data:
+        cached = _preview_inventory(data)
+        if cached is not None:
+            return _preview_rows(data, cached, data["inventory"])
     known = dict(hosts=set(), db=set(), accounts=set(), roots=set())
     if op == "plan":
         discovery = live.discover(data.get("path"), data.get("port"), inventory=known)
@@ -95,8 +128,8 @@ def _dispatch(op, data):
             known["hosts"].update(h.casefold() for s in sites for h in s["hosts"])
             known["db"].update(s["db"].casefold() for s in sites if s["db"])
             known["roots"].update(s["root"].casefold() for s in sites if s["root"])
-            rows = preview(data["items"], known)
-        return dict(rows=rows, notice="仅预览 · 全机占用未核实")
+            return _preview_rows(data, known, _preview_inventory(data, known))
+        return dict(rows=rows, notice="仅预览 · 不修改反代")
     return dict(result, **view)
 
 

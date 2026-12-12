@@ -47,6 +47,7 @@ def catalog(discovery, now, jobs=()):
                     "external_storage",
                     "non_empty_data",
                     "unexpected_dirs",
+                    "extra_files",
                     "excluded_entries",
                     "upstream_port",
                     "stage",
@@ -68,13 +69,15 @@ def catalog(discovery, now, jobs=()):
             row["pending"] = bool(active and active[1]["lane"] == 2)
             row["review_needed"] = any(
                 row[k]
-                for k in ("custom_proxy_rules", "external_storage", "non_empty_data", "unexpected_dirs")
+                for k in ("custom_proxy_rules", "external_storage", "non_empty_data", "unexpected_dirs", "extra_files")
             )
             row["todo"] = row["stage"] in {"waiting", "ready", "mismatch", "failed", "incomplete"}
             row["bad"] = "bad" in row["checks"]
             row["unknown"] = "unknown" in row["checks"]
             row["protected"] = bool(row["protected"] or row["review_needed"] or row["unknown"] or row["todo"])
             reasons = list(row["protect_reasons"] or [])
+            if row["extra_files"]:
+                reasons.append("根目录含未识别的文件，迁出前请核对。")
             if row["custom_proxy_rules"]:
                 reasons.append("存在自定义反代规则，请核对迁移范围。")
             if row["external_storage"]:

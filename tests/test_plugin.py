@@ -105,6 +105,27 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(site["bad"])
         self.assertFalse(site["eligible"])
 
+    def test_panel_preview_snapshot_is_scoped_ephemeral_and_not_an_approval(self):
+        instance = dict(id="local", name="anqi", port=8001, running=True, sites=[])
+        data = dict(uid="local", items=["one.cn"])
+        def discovery(path, port, inventory):
+            inventory["accounts"].add("one_cn")
+            return dict(instances=[instance])
+
+        with patch.object(plugin.live, "discover", side_effect=discovery) as discover:
+            result = plugin._dispatch("plan", data)
+            self.assertNotIn("hash", result)
+            self.assertIn("账号冲突", result["rows"][0]["errors"])
+            data["inventory"] = result["inventory"]
+            data["items"] = [dict(url="one.cn", db="other_cn")]
+            self.assertEqual(plugin._dispatch("plan", data)["rows"][0]["errors"], [])
+            self.assertEqual(discover.call_count, 1)
+            plugin._dispatch("plan", dict(data, path="/www/wwwroot/demo", port=8001))
+            self.assertEqual(discover.call_count, 2)
+            with patch.object(plugin.time, "monotonic", return_value=plugin.time.monotonic() + 31):
+                plugin._dispatch("plan", data)
+                self.assertEqual(discover.call_count, 3)
+
     def test_failure_sanitization(self):
         secret = secrets.token_urlsafe(32)
 
