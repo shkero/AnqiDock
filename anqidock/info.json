@@ -1,0 +1,9 @@
+{
+  "name": "anqidock",
+  "title": "AnqiDock · AnqiCMS 分站管理",
+  "ps": "本机分站巡检、迁移预检与任务交接。实机写入待验证。",
+  "versions": "0.1.0",
+  "checks": "/www/server/panel/plugin/anqidock/anqidock_main.py",
+  "author": "AnqiDock",
+  "home": "https://www.anqicms.com/"
+}
