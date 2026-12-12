@@ -977,8 +977,6 @@ def _validate_simulator_invariants(conn: sqlite3.Connection) -> dict[str, Any]:
 
     if table_counts["admins"] < 1:
         raise SnapshotSchemaError("Site database must contain at least one admin record")
-    if table_counts["articles"] < 1:
-        raise SnapshotSchemaError("Site database must contain at least one article record")
     if table_counts["storage_config"] < 1:
         raise SnapshotSchemaError("Site database must contain storage configuration")
     if table_counts["template_config"] < 1:
@@ -1013,7 +1011,8 @@ def _validate_simulator_invariants(conn: sqlite3.Connection) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def seed(db: Path, domain: str, template: str, marker: str) -> dict[str, Any]:
+def seed(db: Path, domain: str, template: str, marker: str, *, blank=False,
+         scheme="https", password=None) -> dict[str, Any]:
     """Initialize a fresh private SQLite site database for simulator testing."""
     target_path = _validate_path(
         db,
@@ -1027,10 +1026,12 @@ def seed(db: Path, domain: str, template: str, marker: str) -> dict[str, Any]:
     _ensure_parent_dir(target_path, role="db")
 
     slug = _domain_slug(norm_domain)
-    base_url = f"https://{norm_domain}"
+    if scheme not in ("http", "https"):
+        raise SnapshotSchemaError("invalid site scheme")
+    base_url = f"{scheme}://{norm_domain}"
     site_token_secret = secrets.token_hex(24)
     admin_salt = secrets.token_hex(16)
-    admin_hash = _hash_password_salted(secrets.token_hex(24), admin_salt)
+    admin_hash = _hash_password_salted(password or secrets.token_hex(24), admin_salt)
     hero_digest = hashlib.sha256(
         f"{norm_domain}|{norm_template}|{norm_marker}|hero".encode("utf-8")
     ).hexdigest()
@@ -1071,7 +1072,7 @@ def seed(db: Path, domain: str, template: str, marker: str) -> dict[str, Any]:
             [
                 (
                     1,
-                    f"admin_{slug}",
+                    "admin" if blank else f"admin_{slug}",
                     f"admin@{norm_domain}",
                     "superadmin",
                     admin_hash,
@@ -1108,7 +1109,7 @@ def seed(db: Path, domain: str, template: str, marker: str) -> dict[str, Any]:
         )
         conn.executemany(
             _INSERT_TABLE_SQL["articles"],
-            [
+            [] if blank else [
                 (
                     1,
                     "home",
@@ -1131,7 +1132,7 @@ def seed(db: Path, domain: str, template: str, marker: str) -> dict[str, Any]:
         )
         conn.executemany(
             _INSERT_TABLE_SQL["attachments"],
-            [
+            [] if blank else [
                 (
                     1,
                     f"public/uploads/{slug}/hero.png",
