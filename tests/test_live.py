@@ -426,7 +426,12 @@ class LiveDiscoveryTests(unittest.TestCase):
                     {"id": 3, "pid": 34, "name": "docs.muyun.cn", "port": 80},
                 ],
                 "databases": [
-                    {"id": 101, "name": "anqi_main", "username": "anqi_main_u", "password": "LeakDbTablePwd!"},
+                    {
+                        "id": 101,
+                        "name": "anqi_main",
+                        "username": "anqi_main_u",
+                        "password": "LeakDbTablePwd!",
+                    },
                     {"id": 102, "name": "qinglan", "username": "qinglan_u", "password": "LeakDbTablePwd2!"},
                     {"id": 103, "name": "shanyu", "username": "shanyu_u"},
                     {"id": 104, "name": "muyun", "username": "muyun_u"},
@@ -449,13 +454,26 @@ class LiveDiscoveryTests(unittest.TestCase):
                     "anqi_main": {
                         "websites": [
                             # Upstream AnqiCMS id=1 has empty mysql JSON in websites table!
-                            {"id": 1, "name": "Default Website", "root_path": str(inst_dir), "mysql": "{}", "status": 1, "parent_id": 0},
+                            {
+                                "id": 1,
+                                "name": "Default Website",
+                                "root_path": str(inst_dir),
+                                "mysql": "{}",
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                             {
                                 "id": 2,
                                 "name": "青岚官网",
                                 "root_path": str(site2_dir),
                                 "mysql": json.dumps(
-                                    {"database": "qinglan", "user": "qinglan_u", "password": "SubSecret_Qinglan_99!", "host": "127.0.0.1", "port": 3306}
+                                    {
+                                        "database": "qinglan",
+                                        "user": "qinglan_u",
+                                        "password": "SubSecret_Qinglan_99!",
+                                        "host": "127.0.0.1",
+                                        "port": 3306,
+                                    }
                                 ),
                                 "status": 1,
                                 "parent_id": 0,
@@ -465,7 +483,13 @@ class LiveDiscoveryTests(unittest.TestCase):
                                 "name": "山语站",
                                 "root_path": str(site3_dir),
                                 "mysql": json.dumps(
-                                    {"database": "shanyu", "user": "shanyu_u", "password": "SubSecret_Shanyu_88!", "host": "127.0.0.1", "port": 3306}
+                                    {
+                                        "database": "shanyu",
+                                        "user": "shanyu_u",
+                                        "password": "SubSecret_Shanyu_88!",
+                                        "host": "127.0.0.1",
+                                        "port": 3306,
+                                    }
                                 ),
                                 "status": 1,
                                 "parent_id": 0,
@@ -475,7 +499,13 @@ class LiveDiscoveryTests(unittest.TestCase):
                                 "name": "暮云文档",
                                 "root_path": str(site4_dir),
                                 "mysql": json.dumps(
-                                    {"database": "muyun", "user": "muyun_u", "password": "SubSecret_Muyun_77!", "host": "127.0.0.1", "port": 3306}
+                                    {
+                                        "database": "muyun",
+                                        "user": "muyun_u",
+                                        "password": "SubSecret_Muyun_77!",
+                                        "host": "127.0.0.1",
+                                        "port": 3306,
+                                    }
                                 ),
                                 "status": 1,
                                 "parent_id": 0,
@@ -483,7 +513,11 @@ class LiveDiscoveryTests(unittest.TestCase):
                         ],
                         "settings": {"system": _system_setting_json("http://127.0.0.1:8001")},
                     },
-                    "qinglan": {"settings": {"system": _system_setting_json("https://www.qinglan.com", template_name="corp")}},
+                    "qinglan": {
+                        "settings": {
+                            "system": _system_setting_json("https://www.qinglan.com", template_name="corp")
+                        }
+                    },
                     "shanyu": {"settings": {"system": _system_setting_json("https://www.shanyu.cn")}},
                     "muyun": {"settings": {"system": _system_setting_json("https://docs.muyun.cn")}},
                 }
@@ -644,12 +678,27 @@ class LiveDiscoveryTests(unittest.TestCase):
                 {
                     "anqi_main": {
                         "websites": [
-                            {"id": 1, "name": "Default", "root_path": str(inst_dir), "mysql": "{}", "status": 1, "parent_id": 0},
+                            {
+                                "id": 1,
+                                "name": "Default",
+                                "root_path": str(inst_dir),
+                                "mysql": "{}",
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                             {
                                 "id": 2,
                                 "name": "无权限分站",
                                 "root_path": str(site_perm_dir),
-                                "mysql": json.dumps({"database": "db_perm", "user": "u_perm", "password": "SecretPermPwd!", "host": "127.0.0.1", "port": 3306}),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_perm",
+                                        "user": "u_perm",
+                                        "password": "SecretPermPwd!",
+                                        "host": "127.0.0.1",
+                                        "port": 3306,
+                                    }
+                                ),
                                 "status": 1,
                                 "parent_id": 0,
                             },
@@ -657,7 +706,15 @@ class LiveDiscoveryTests(unittest.TestCase):
                                 "id": 3,
                                 "name": "超时分站",
                                 "root_path": str(site_timeout_dir),
-                                "mysql": json.dumps({"database": "db_timeout", "user": "u_timeout", "password": "SecretTimeoutPwd!", "host": "127.0.0.1", "port": 3306}),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_timeout",
+                                        "user": "u_timeout",
+                                        "password": "SecretTimeoutPwd!",
+                                        "host": "127.0.0.1",
+                                        "port": 3306,
+                                    }
+                                ),
                                 "status": 1,
                                 "parent_id": 0,
                             },
@@ -665,7 +722,15 @@ class LiveDiscoveryTests(unittest.TestCase):
                                 "id": 4,
                                 "name": "库真不存在分站",
                                 "root_path": str(site_missing_db_dir),
-                                "mysql": json.dumps({"database": "db_missing", "user": "u_missing", "password": "SecretMissingPwd!", "host": "127.0.0.1", "port": 3306}),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_missing",
+                                        "user": "u_missing",
+                                        "password": "SecretMissingPwd!",
+                                        "host": "127.0.0.1",
+                                        "port": 3306,
+                                    }
+                                ),
                                 "status": 1,
                                 "parent_id": 0,
                             },
@@ -673,17 +738,29 @@ class LiveDiscoveryTests(unittest.TestCase):
                                 "id": 5,
                                 "name": "目录无权限分站",
                                 "root_path": str(site_dir_noperm),
-                                "mysql": json.dumps({"database": "db_dirnoperm", "user": "u_dirnoperm", "password": "SecretDirPwd!", "host": "127.0.0.1", "port": 3306}),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_dirnoperm",
+                                        "user": "u_dirnoperm",
+                                        "password": "SecretDirPwd!",
+                                        "host": "127.0.0.1",
+                                        "port": 3306,
+                                    }
+                                ),
                                 "status": 1,
                                 "parent_id": 0,
                             },
                         ],
                         "settings": {"system": _system_setting_json("http://127.0.0.1:8001")},
                     },
-                    "db_perm": FakeMySQLError(1044, "Access denied for user 'u_perm'@'localhost' to database 'db_perm'"),
+                    "db_perm": FakeMySQLError(
+                        1044, "Access denied for user 'u_perm'@'localhost' to database 'db_perm'"
+                    ),
                     "db_timeout": TimeoutError("MySQL read timeout after 3s"),
                     # "db_missing" omitted -> triggers MySQL 1049 Unknown database -> confirmed 'bad'!
-                    "db_dirnoperm": {"settings": {"system": _system_setting_json("https://www.dirnoperm.cn")}},
+                    "db_dirnoperm": {
+                        "settings": {"system": _system_setting_json("https://www.dirnoperm.cn")}
+                    },
                 }
             )
 
@@ -771,7 +848,14 @@ class LiveDiscoveryTests(unittest.TestCase):
 
             bt_store = {
                 "sites": [
-                    {"id": 1, "name": "anqi", "path": str(inst_dir), "status": "1", "project_type": "Go", "project_config": "{}"},
+                    {
+                        "id": 1,
+                        "name": "anqi",
+                        "path": str(inst_dir),
+                        "status": "1",
+                        "project_type": "Go",
+                        "project_config": "{}",
+                    },
                 ],
                 "domain": [],
                 "databases": [
@@ -783,10 +867,46 @@ class LiveDiscoveryTests(unittest.TestCase):
                     {"id": 6, "name": "db_unk", "username": "u6"},
                 ],
                 "backup": [
-                    {"id": 10, "type": 1, "name": "db_ok", "pid": 2, "filename": str(ok_archive), "size": 18, "addtime": "2026-12-12 02:00:00", "status": 1},
-                    {"id": 11, "type": 1, "name": "db_fail_status", "pid": 3, "filename": "", "size": 0, "addtime": "2026-12-12 02:10:00", "status": 0},
-                    {"id": 12, "type": 1, "name": "db_fail_file", "pid": 4, "filename": str(missing_archive), "size": 999, "addtime": "2026-12-12 02:20:00", "status": 1},
-                    {"id": 13, "type": 1, "name": "db_unk", "pid": 6, "filename": str(noperm_archive), "size": 999, "addtime": "2026-12-12 02:30:00", "status": 1},
+                    {
+                        "id": 10,
+                        "type": 1,
+                        "name": "db_ok",
+                        "pid": 2,
+                        "filename": str(ok_archive),
+                        "size": 18,
+                        "addtime": "2026-12-12 02:00:00",
+                        "status": 1,
+                    },
+                    {
+                        "id": 11,
+                        "type": 1,
+                        "name": "db_fail_status",
+                        "pid": 3,
+                        "filename": "",
+                        "size": 0,
+                        "addtime": "2026-12-12 02:10:00",
+                        "status": 0,
+                    },
+                    {
+                        "id": 12,
+                        "type": 1,
+                        "name": "db_fail_file",
+                        "pid": 4,
+                        "filename": str(missing_archive),
+                        "size": 999,
+                        "addtime": "2026-12-12 02:20:00",
+                        "status": 1,
+                    },
+                    {
+                        "id": 13,
+                        "type": 1,
+                        "name": "db_unk",
+                        "pid": 6,
+                        "filename": str(noperm_archive),
+                        "size": 999,
+                        "addtime": "2026-12-12 02:30:00",
+                        "status": 1,
+                    },
                 ],
             }
 
@@ -794,18 +914,99 @@ class LiveDiscoveryTests(unittest.TestCase):
                 {
                     "anqi_main": {
                         "websites": [
-                            {"id": 1, "name": "Default", "root_path": str(inst_dir), "mysql": "{}", "status": 1, "parent_id": 0},
-                            {"id": 2, "name": "S2", "root_path": str(s_ok_dir), "mysql": json.dumps({"database": "db_ok", "user": "u2", "password": "pw2", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 3, "name": "S3", "root_path": str(s_fail_status_dir), "mysql": json.dumps({"database": "db_fail_status", "user": "u3", "password": "pw3", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 4, "name": "S4", "root_path": str(s_fail_file_dir), "mysql": json.dumps({"database": "db_fail_file", "user": "u4", "password": "pw4", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 5, "name": "S5", "root_path": str(s_uncov_dir), "mysql": json.dumps({"database": "db_uncov", "user": "u5", "password": "pw5", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 6, "name": "S6", "root_path": str(s_unk_dir), "mysql": json.dumps({"database": "db_unk", "user": "u6", "password": "pw6", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 1,
+                                "name": "Default",
+                                "root_path": str(inst_dir),
+                                "mysql": "{}",
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 2,
+                                "name": "S2",
+                                "root_path": str(s_ok_dir),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_ok",
+                                        "user": "u2",
+                                        "password": "pw2",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 3,
+                                "name": "S3",
+                                "root_path": str(s_fail_status_dir),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_fail_status",
+                                        "user": "u3",
+                                        "password": "pw3",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 4,
+                                "name": "S4",
+                                "root_path": str(s_fail_file_dir),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_fail_file",
+                                        "user": "u4",
+                                        "password": "pw4",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 5,
+                                "name": "S5",
+                                "root_path": str(s_uncov_dir),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_uncov",
+                                        "user": "u5",
+                                        "password": "pw5",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 6,
+                                "name": "S6",
+                                "root_path": str(s_unk_dir),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_unk",
+                                        "user": "u6",
+                                        "password": "pw6",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                         ],
                         "settings": {"system": _system_setting_json("http://127.0.0.1:8001")},
                     },
                     "db_ok": {"settings": {"system": _system_setting_json("https://ok.example.cn")}},
-                    "db_fail_status": {"settings": {"system": _system_setting_json("https://fail1.example.cn")}},
-                    "db_fail_file": {"settings": {"system": _system_setting_json("https://fail2.example.cn")}},
+                    "db_fail_status": {
+                        "settings": {"system": _system_setting_json("https://fail1.example.cn")}
+                    },
+                    "db_fail_file": {
+                        "settings": {"system": _system_setting_json("https://fail2.example.cn")}
+                    },
                     "db_uncov": {"settings": {"system": _system_setting_json("https://uncov.example.cn")}},
                     "db_unk": {"settings": {"system": _system_setting_json("https://unk.example.cn")}},
                 }
@@ -855,19 +1056,33 @@ class LiveDiscoveryTests(unittest.TestCase):
         """Verify all shared dependency / coupling hazards trigger appropriate checks & protection."""
         with tempfile.TemporaryDirectory() as td:
             wwwroot = Path(td) / "wwwroot"
-            inst_dir = _create_anqi_instance_fs(wwwroot / "anqi", port=8001, db_name="anqi_main", db_user="shared_adm")
+            inst_dir = _create_anqi_instance_fs(
+                wwwroot / "anqi", port=8001, db_name="anqi_main", db_user="shared_adm"
+            )
             dir_parent = _create_subsite_fs(wwwroot / "parent_site")
             dir_child = _create_subsite_fs(wwwroot / "child_site")
             dir_suburi = _create_subsite_fs(wwwroot / "suburi_site")
             dir_share_db1 = _create_subsite_fs(wwwroot / "share_db1")
             dir_share_db2 = _create_subsite_fs(wwwroot / "share_db2")
-            dir_shared_root = _create_subsite_fs(wwwroot / "shared_folder", non_empty_data=True, extra_dirs=("custom_uploads",), excluded_files=(".user.ini", "old.sql.gz"))
+            dir_shared_root = _create_subsite_fs(
+                wwwroot / "shared_folder",
+                non_empty_data=True,
+                extra_dirs=("custom_uploads",),
+                excluded_files=(".user.ini", "old.sql.gz"),
+            )
             dir_oss = _create_subsite_fs(wwwroot / "oss_site")
             dir_usedef = _create_subsite_fs(wwwroot / "usedef_site")
 
             bt_store = {
                 "sites": [
-                    {"id": 1, "name": "anqi", "path": str(inst_dir), "status": "1", "project_type": "Go", "project_config": "{}"},
+                    {
+                        "id": 1,
+                        "name": "anqi",
+                        "path": str(inst_dir),
+                        "status": "1",
+                        "project_type": "Go",
+                        "project_config": "{}",
+                    },
                     # Shared proxy #50 claimed by both parent_site (www.brand.cn) and suburi_site (www.brand.cn/en),
                     # plus oss_site and usedef_site getting their own proxies.
                     {
@@ -876,7 +1091,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "path": "",
                         "status": "1",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "www.brand.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "www.brand.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                     {
                         "id": 51,
@@ -884,7 +1110,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "path": "",
                         "status": "1",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "en.brand.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "en.brand.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                     {
                         "id": 52,
@@ -892,7 +1129,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "path": "",
                         "status": "1",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "oss.brand.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "oss.brand.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                     {
                         "id": 53,
@@ -900,7 +1148,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "path": "",
                         "status": "1",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "usedef.brand.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "usedef.brand.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                 ],
                 "domain": [
@@ -933,40 +1192,177 @@ class LiveDiscoveryTests(unittest.TestCase):
                 {
                     "anqi_main": {
                         "websites": [
-                            {"id": 1, "name": "Default", "root_path": str(inst_dir), "mysql": "{}", "status": 1, "parent_id": 0},
+                            {
+                                "id": 1,
+                                "name": "Default",
+                                "root_path": str(inst_dir),
+                                "mysql": "{}",
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                             # #2 parent + #3 child (parent_id=2, multi_lang reference)
-                            {"id": 2, "name": "BrandMain", "root_path": str(dir_parent), "mysql": json.dumps({"database": "db_parent", "user": "u_parent", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 3, "name": "BrandEn", "root_path": str(dir_child), "mysql": json.dumps({"database": "db_child", "user": "u_child", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 2},
+                            {
+                                "id": 2,
+                                "name": "BrandMain",
+                                "root_path": str(dir_parent),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_parent",
+                                        "user": "u_parent",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 3,
+                                "name": "BrandEn",
+                                "root_path": str(dir_child),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_child",
+                                        "user": "u_child",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 2,
+                            },
                             # #4 subdirectory BaseUrl sharing www.brand.cn
-                            {"id": 4, "name": "BrandSubDir", "root_path": str(dir_suburi), "mysql": json.dumps({"database": "db_suburi", "user": "u_suburi", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 4,
+                                "name": "BrandSubDir",
+                                "root_path": str(dir_suburi),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_suburi",
+                                        "user": "u_suburi",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                             # #5 and #6 sharing exact same database db_dup
-                            {"id": 5, "name": "DupDB1", "root_path": str(dir_share_db1), "mysql": json.dumps({"database": "db_dup", "user": "u_dup", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 6, "name": "DupDB2", "root_path": str(dir_share_db2), "mysql": json.dumps({"database": "db_dup", "user": "u_dup", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 5,
+                                "name": "DupDB1",
+                                "root_path": str(dir_share_db1),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_dup",
+                                        "user": "u_dup",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 6,
+                                "name": "DupDB2",
+                                "root_path": str(dir_share_db2),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_dup",
+                                        "user": "u_dup",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                             # #7 and #8 sharing exact same physical directory dir_shared_root
-                            {"id": 7, "name": "DupRoot1", "root_path": str(dir_shared_root), "mysql": json.dumps({"database": "db_r1", "user": "u_r1", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 8, "name": "DupRoot2", "root_path": str(dir_shared_root), "mysql": json.dumps({"database": "db_r2", "user": "u_r2", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 7,
+                                "name": "DupRoot1",
+                                "root_path": str(dir_shared_root),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_r1",
+                                        "user": "u_r1",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 8,
+                                "name": "DupRoot2",
+                                "root_path": str(dir_shared_root),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_r2",
+                                        "user": "u_r2",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                             # #9 external storage enabled (aliyun OSS with secret_key inside settings.storage!)
-                            {"id": 9, "name": "OssSite", "root_path": str(dir_oss), "mysql": json.dumps({"database": "db_oss", "user": "u_oss", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 9,
+                                "name": "OssSite",
+                                "root_path": str(dir_oss),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_oss",
+                                        "user": "u_oss",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                             # #10 use_default=True (reuses main site's MySQL account, distinct DB & root -> checks all ok, shared_db_user=True!)
-                            {"id": 10, "name": "UseDefSite", "root_path": str(dir_usedef), "mysql": json.dumps({"database": "db_usedef", "use_default": True}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 10,
+                                "name": "UseDefSite",
+                                "root_path": str(dir_usedef),
+                                "mysql": json.dumps({"database": "db_usedef", "use_default": True}),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                         ],
                         "settings": {"system": _system_setting_json("http://127.0.0.1:8001")},
                     },
                     "db_parent": {
                         "settings": {
                             "system": _system_setting_json("https://www.brand.cn"),
-                            "multi_lang": json.dumps({"open": True, "site_type": "multi", "type": "domain", "sub_sites": [{"id": 3, "language": "en"}]}),
+                            "multi_lang": json.dumps(
+                                {
+                                    "open": True,
+                                    "site_type": "multi",
+                                    "type": "domain",
+                                    "sub_sites": [{"id": 3, "language": "en"}],
+                                }
+                            ),
                         }
                     },
                     "db_child": {"settings": {"system": _system_setting_json("https://en.brand.cn")}},
-                    "db_suburi": {"settings": {"system": _system_setting_json("https://www.brand.cn/docs")}},
+                    "db_suburi": {
+                        "settings": {"system": _system_setting_json("https://www.brand.cn/docs")}
+                    },
                     "db_dup": {"settings": {"system": _system_setting_json("https://dup.brand.cn")}},
                     "db_r1": {"settings": {"system": _system_setting_json("https://r1.brand.cn")}},
                     "db_r2": {"settings": {"system": _system_setting_json("https://r2.brand.cn")}},
                     "db_oss": {
                         "settings": {
                             "system": _system_setting_json("https://oss.brand.cn"),
-                            "storage": json.dumps({"storage_type": "aliyun", "secret_key": "OssUltraSecretKey_9911!"}),
+                            "storage": json.dumps(
+                                {"storage_type": "aliyun", "secret_key": "OssUltraSecretKey_9911!"}
+                            ),
                         }
                     },
                     "db_usedef": {"settings": {"system": _system_setting_json("https://usedef.brand.cn")}},
@@ -1031,7 +1427,12 @@ class LiveDiscoveryTests(unittest.TestCase):
             (fake_dir / "config.json").write_text(
                 json.dumps(
                     {
-                        "mysql": {"database": "secret_target_db", "user": "root", "password": "StolenPassword_12345!", "host": "127.0.0.1"},
+                        "mysql": {
+                            "database": "secret_target_db",
+                            "user": "root",
+                            "password": "StolenPassword_12345!",
+                            "host": "127.0.0.1",
+                        },
                         "server": {"port": 8001},
                     }
                 ),
@@ -1040,7 +1441,9 @@ class LiveDiscoveryTests(unittest.TestCase):
 
             # 2. Fake instance nested inside another site's uploads directory even WITH a binary!
             nested_evil = wwwroot / "php_blog" / "uploads" / "anqi_spoof"
-            _create_anqi_instance_fs(nested_evil, port=8005, db_name="mysql", db_password="SpoofPassword_67890!")
+            _create_anqi_instance_fs(
+                nested_evil, port=8005, db_name="mysql", db_password="SpoofPassword_67890!"
+            )
 
             # 3. Verified binary layout, but config.json points mysql.host to remote rogue MySQL server!
             remote_db_inst = _create_anqi_instance_fs(
@@ -1277,15 +1680,40 @@ class LiveDiscoveryTests(unittest.TestCase):
 
             bt_store = {
                 "sites": [
-                    {"id": 1, "name": "anqi1", "path": str(inst1_dir), "status": "1", "project_type": "Go", "project_config": json.dumps({"port": 8001})},
-                    {"id": 2, "name": "anqi2", "path": str(inst2_dir), "status": "1", "project_type": "Go", "project_config": json.dumps({"port": 8002})},
+                    {
+                        "id": 1,
+                        "name": "anqi1",
+                        "path": str(inst1_dir),
+                        "status": "1",
+                        "project_type": "Go",
+                        "project_config": json.dumps({"port": 8001}),
+                    },
+                    {
+                        "id": 2,
+                        "name": "anqi2",
+                        "path": str(inst2_dir),
+                        "status": "1",
+                        "project_type": "Go",
+                        "project_config": json.dumps({"port": 8002}),
+                    },
                     {
                         "id": 60,
                         "name": "drift.example.cn",
                         "path": "",
                         "status": "1",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "drift.example.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "drift.example.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                 ],
                 "domain": [{"id": 1, "pid": 60, "name": "drift.example.cn", "port": 80}],
@@ -1301,19 +1729,63 @@ class LiveDiscoveryTests(unittest.TestCase):
                 {
                     "main1": {
                         "websites": [
-                            {"id": 1, "name": "Default1", "root_path": str(inst1_dir), "mysql": "{}", "status": 1, "parent_id": 0},
-                            {"id": 2, "name": "CrossA", "root_path": str(shared_site_dir), "mysql": json.dumps({"database": "shared_cross_db", "user": "u3", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 1,
+                                "name": "Default1",
+                                "root_path": str(inst1_dir),
+                                "mysql": "{}",
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 2,
+                                "name": "CrossA",
+                                "root_path": str(shared_site_dir),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "shared_cross_db",
+                                        "user": "u3",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                         ],
                         "settings": {"system": _system_setting_json("http://127.0.0.1:8001")},
                     },
                     "main2": {
                         "websites": [
-                            {"id": 1, "name": "Default2", "root_path": str(inst2_dir), "mysql": "{}", "status": 1, "parent_id": 0},
-                            {"id": 2, "name": "CrossB", "root_path": str(shared_site_dir), "mysql": json.dumps({"database": "shared_cross_db", "user": "u3", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 1,
+                                "name": "Default2",
+                                "root_path": str(inst2_dir),
+                                "mysql": "{}",
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 2,
+                                "name": "CrossB",
+                                "root_path": str(shared_site_dir),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "shared_cross_db",
+                                        "user": "u3",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                         ],
                         "settings": {"system": _system_setting_json("http://127.0.0.1:8002")},
                     },
-                    "shared_cross_db": {"settings": {"system": _system_setting_json("https://drift.example.cn")}},
+                    "shared_cross_db": {
+                        "settings": {"system": _system_setting_json("https://drift.example.cn")}
+                    },
                 }
             )
 
@@ -1408,7 +1880,14 @@ class LiveDiscoveryTests(unittest.TestCase):
                     {
                         "main_live": {
                             "websites": [
-                                {"id": 1, "name": "Default", "root_path": str(inst_dir), "mysql": "{}", "status": 1, "parent_id": 0}
+                                {
+                                    "id": 1,
+                                    "name": "Default",
+                                    "root_path": str(inst_dir),
+                                    "mysql": "{}",
+                                    "status": 1,
+                                    "parent_id": 0,
+                                }
                             ],
                             "settings": {"system": _system_setting_json(f"http://127.0.0.1:{port}")},
                         }
@@ -1416,7 +1895,14 @@ class LiveDiscoveryTests(unittest.TestCase):
                 )
                 bt_store = {
                     "sites": [
-                        {"id": 1, "name": "anqi_live", "path": str(inst_dir), "status": "1", "project_type": "Go", "project_config": json.dumps({"port": port})}
+                        {
+                            "id": 1,
+                            "name": "anqi_live",
+                            "path": str(inst_dir),
+                            "status": "1",
+                            "project_type": "Go",
+                            "project_config": json.dumps({"port": port}),
+                        }
                     ],
                     "domain": [],
                     "databases": [{"id": 1, "name": "main_live", "username": "anqi_main_u"}],
@@ -1497,7 +1983,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "status": "1",
                         "ps": "",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "ambig.example.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "ambig.example.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                     {
                         "id": 42,
@@ -1506,7 +2003,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "status": "1",
                         "ps": "",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "ambig.example.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "ambig.example.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                     # Proxy for unreg_db_site (proxy ok, DB unregistered in panel databases)
                     {
@@ -1516,7 +2024,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "status": "1",
                         "ps": "",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "unreg.example.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "unreg.example.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                     # Proxy for PC + Mobile site using $http_host where all bound domains match CMS settings -> ok!
                     {
@@ -1526,7 +2045,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "status": "1",
                         "ps": "",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "$http_host", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "$http_host",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                     # Stopped proxy for missing_tpl_site
                     {
@@ -1536,7 +2066,18 @@ class LiveDiscoveryTests(unittest.TestCase):
                         "status": "0",
                         "ps": "",
                         "project_type": "proxy",
-                        "project_config": json.dumps({"proxys": [{"proxy_dir": "/", "proxy_pass": "http://127.0.0.1:8001", "proxy_host": "tpl.example.cn", "status": 1}]}),
+                        "project_config": json.dumps(
+                            {
+                                "proxys": [
+                                    {
+                                        "proxy_dir": "/",
+                                        "proxy_pass": "http://127.0.0.1:8001",
+                                        "proxy_host": "tpl.example.cn",
+                                        "status": 1,
+                                    }
+                                ]
+                            }
+                        ),
                     },
                 ],
                 "domain": [
@@ -1559,7 +2100,16 @@ class LiveDiscoveryTests(unittest.TestCase):
                 ],
                 # Legacy columns only: id, type, name, pid, filename, size, addtime, ps
                 "backup": [
-                    {"id": 1, "type": 1, "name": "db_pcmob", "pid": 3, "filename": "", "size": 1024, "addtime": "2026-12-12 01:00:00", "ps": "auto"},
+                    {
+                        "id": 1,
+                        "type": 1,
+                        "name": "db_pcmob",
+                        "pid": 3,
+                        "filename": "",
+                        "size": 1024,
+                        "addtime": "2026-12-12 01:00:00",
+                        "ps": "auto",
+                    },
                 ],
             }
 
@@ -1567,26 +2117,161 @@ class LiveDiscoveryTests(unittest.TestCase):
                 {
                     "anqi_main": {
                         "websites": [
-                            {"id": 1, "name": "Default", "root_path": str(inst_dir), "mysql": "{}", "status": 1, "parent_id": 0},
-                            {"id": 2, "name": "Ambig", "root_path": str(dir_ambig), "mysql": json.dumps({"database": "db_ambig", "user": "u", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 3, "name": "UnregDB", "root_path": str(dir_unreg_db), "mysql": json.dumps({"database": "db_unreg", "user": "u", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 4, "name": "PcMob", "root_path": str(dir_pc_mob), "mysql": json.dumps({"database": "db_pcmob", "user": "u", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 1,
+                                "name": "Default",
+                                "root_path": str(inst_dir),
+                                "mysql": "{}",
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 2,
+                                "name": "Ambig",
+                                "root_path": str(dir_ambig),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_ambig",
+                                        "user": "u",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 3,
+                                "name": "UnregDB",
+                                "root_path": str(dir_unreg_db),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_unreg",
+                                        "user": "u",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 4,
+                                "name": "PcMob",
+                                "root_path": str(dir_pc_mob),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_pcmob",
+                                        "user": "u",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                             # Active template in settings is 'enterprise', but disk only has template/default -> dir bad!
                             # Also root_path for #9 missing on disk!
-                            {"id": 5, "name": "MissingTpl", "root_path": str(dir_missing_tpl), "mysql": json.dumps({"database": "db_tpl", "user": "u", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 6, "name": "Disabled", "root_path": str(dir_disabled), "mysql": json.dumps({"database": "db_disabled", "user": "u", "password": "pw", "host": "127.0.0.1"}), "status": 0, "parent_id": 0},
-                            {"id": 7, "name": "DanglingParent", "root_path": str(dir_dangling), "mysql": json.dumps({"database": "db_dangling", "user": "u", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 999},
-                            {"id": 8, "name": "NoSettingsTable", "root_path": str(dir_no_table), "mysql": json.dumps({"database": "db_notable", "user": "u", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
-                            {"id": 9, "name": "MissingDir", "root_path": str(base / "nonexistent_dir"), "mysql": json.dumps({"database": "db_pcmob2", "user": "u", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 5,
+                                "name": "MissingTpl",
+                                "root_path": str(dir_missing_tpl),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_tpl",
+                                        "user": "u",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 6,
+                                "name": "Disabled",
+                                "root_path": str(dir_disabled),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_disabled",
+                                        "user": "u",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 0,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 7,
+                                "name": "DanglingParent",
+                                "root_path": str(dir_dangling),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_dangling",
+                                        "user": "u",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 999,
+                            },
+                            {
+                                "id": 8,
+                                "name": "NoSettingsTable",
+                                "root_path": str(dir_no_table),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_notable",
+                                        "user": "u",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 9,
+                                "name": "MissingDir",
+                                "root_path": str(base / "nonexistent_dir"),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_pcmob2",
+                                        "user": "u",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                         ],
                         "settings": {"system": _system_setting_json("http://127.0.0.1:8001")},
                     },
                     "db_ambig": {"settings": {"system": _system_setting_json("https://ambig.example.cn")}},
                     "db_unreg": {"settings": {"system": _system_setting_json("https://unreg.example.cn")}},
-                    "db_pcmob": {"settings": {"system": _system_setting_json("https://www.pcmob.cn", mobile_url="https://m.pcmob.cn")}},
-                    "db_tpl": {"settings": {"system": _system_setting_json("https://tpl.example.cn", template_name="enterprise")}},
-                    "db_disabled": {"settings": {"system": _system_setting_json("https://disabled.example.cn")}},
-                    "db_dangling": {"settings": {"system": _system_setting_json("https://dangling.example.cn")}},
+                    "db_pcmob": {
+                        "settings": {
+                            "system": _system_setting_json(
+                                "https://www.pcmob.cn", mobile_url="https://m.pcmob.cn"
+                            )
+                        }
+                    },
+                    "db_tpl": {
+                        "settings": {
+                            "system": _system_setting_json(
+                                "https://tpl.example.cn", template_name="enterprise"
+                            )
+                        }
+                    },
+                    "db_disabled": {
+                        "settings": {"system": _system_setting_json("https://disabled.example.cn")}
+                    },
+                    "db_dangling": {
+                        "settings": {"system": _system_setting_json("https://dangling.example.cn")}
+                    },
                     "db_notable": {},  # Missing settings table -> MySQL 1146 -> checks[1] == 'bad'
                     "db_pcmob2": {"settings": {"system": _system_setting_json("https://nodir.example.cn")}},
                 }
@@ -1668,8 +2353,22 @@ class LiveDiscoveryTests(unittest.TestCase):
 
             bt_store = {
                 "sites": [
-                    {"id": 1, "name": "anqi", "path": str(inst_dir), "status": "1", "project_type": "Go", "project_config": json.dumps({"port": 8001})},
-                    {"id": 90, "name": "classic.example.cn", "path": "", "status": "1", "project_type": "proxy", "project_config": "{}"},
+                    {
+                        "id": 1,
+                        "name": "anqi",
+                        "path": str(inst_dir),
+                        "status": "1",
+                        "project_type": "Go",
+                        "project_config": json.dumps({"port": 8001}),
+                    },
+                    {
+                        "id": 90,
+                        "name": "classic.example.cn",
+                        "path": "",
+                        "status": "1",
+                        "project_type": "proxy",
+                        "project_config": "{}",
+                    },
                 ],
                 "domain": [{"id": 1, "pid": 90, "name": "classic.example.cn", "port": 80}],
                 "databases": [
@@ -1683,12 +2382,35 @@ class LiveDiscoveryTests(unittest.TestCase):
                 {
                     "anqi_main": {
                         "websites": [
-                            {"id": 1, "name": "Default", "root_path": str(inst_dir), "mysql": "{}", "status": 1, "parent_id": 0},
-                            {"id": 2, "name": "Classic", "root_path": str(sub_dir), "mysql": json.dumps({"database": "db_classic", "user": "u_classic", "password": "pw", "host": "127.0.0.1"}), "status": 1, "parent_id": 0},
+                            {
+                                "id": 1,
+                                "name": "Default",
+                                "root_path": str(inst_dir),
+                                "mysql": "{}",
+                                "status": 1,
+                                "parent_id": 0,
+                            },
+                            {
+                                "id": 2,
+                                "name": "Classic",
+                                "root_path": str(sub_dir),
+                                "mysql": json.dumps(
+                                    {
+                                        "database": "db_classic",
+                                        "user": "u_classic",
+                                        "password": "pw",
+                                        "host": "127.0.0.1",
+                                    }
+                                ),
+                                "status": 1,
+                                "parent_id": 0,
+                            },
                         ],
                         "settings": {"system": _system_setting_json("http://127.0.0.1:8001")},
                     },
-                    "db_classic": {"settings": {"system": _system_setting_json("https://classic.example.cn")}},
+                    "db_classic": {
+                        "settings": {"system": _system_setting_json("https://classic.example.cn")}
+                    },
                 }
             )
             res = live.discover(
@@ -1706,7 +2428,11 @@ class LiveDiscoveryTests(unittest.TestCase):
 
             # Main DB 1045 auth failure -> returns instance with sites=[], db_status='unknown', and anti-orphan warning.
             denied_router = FakeMySQLRouter(
-                {"anqi_main": FakeMySQLError(1045, "Access denied for user 'anqi_main_u'@'localhost' (password=SuperSecret99!)")}
+                {
+                    "anqi_main": FakeMySQLError(
+                        1045, "Access denied for user 'anqi_main_u'@'localhost' (password=SuperSecret99!)"
+                    )
+                }
             )
             res_denied = live.discover(
                 allowed_roots=[str(wwwroot)],

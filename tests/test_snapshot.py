@@ -192,45 +192,57 @@ class FakeMySQLConnection:
         fail_select_table: str | None = None,
     ) -> None:
         self.paramstyle = paramstyle
-        self.tables = tables if tables is not None else [
-            ("articles", "InnoDB", 2, 16384, 0),
-            ("settings", "InnoDB", 2, 16384, 0),
-        ]
-        self.columns = columns if columns is not None else [
-            ("articles", "id", "bigint", "NO", "PRI"),
-            ("articles", "title", "varchar", "NO", ""),
-            ("articles", "payload", "blob", "YES", ""),
-            ("articles", "price", "decimal", "YES", ""),
-            ("articles", "created_at", "datetime", "YES", ""),
-            ("settings", "k", "varchar", "NO", "PRI"),
-            ("settings", "v", "text", "NO", ""),
-        ]
+        self.tables = (
+            tables
+            if tables is not None
+            else [
+                ("articles", "InnoDB", 2, 16384, 0),
+                ("settings", "InnoDB", 2, 16384, 0),
+            ]
+        )
+        self.columns = (
+            columns
+            if columns is not None
+            else [
+                ("articles", "id", "bigint", "NO", "PRI"),
+                ("articles", "title", "varchar", "NO", ""),
+                ("articles", "payload", "blob", "YES", ""),
+                ("articles", "price", "decimal", "YES", ""),
+                ("articles", "created_at", "datetime", "YES", ""),
+                ("settings", "k", "varchar", "NO", "PRI"),
+                ("settings", "v", "text", "NO", ""),
+            ]
+        )
         self.triggers = triggers or []
         self.views = views or []
         self.events = events or []
         self.processlist = processlist or []
-        self.table_data = table_data if table_data is not None else {
-            "articles": [
-                (
-                    1,
-                    "Hello Site B",
-                    b"\x00\x01\xffbin",
-                    Decimal("19.95"),
-                    datetime(2026, 12, 12, 10, 30, 0, tzinfo=timezone.utc),
-                ),
-                (
-                    2,
-                    "Second Post",
-                    None,
-                    Decimal("0.00"),
-                    date(2026, 12, 12),
-                ),
-            ],
-            "settings": [
-                ("base_url", "https://b.example.com"),
-                ("template", "corp-blue"),
-            ],
-        }
+        self.table_data = (
+            table_data
+            if table_data is not None
+            else {
+                "articles": [
+                    (
+                        1,
+                        "Hello Site B",
+                        b"\x00\x01\xffbin",
+                        Decimal("19.95"),
+                        datetime(2026, 12, 12, 10, 30, 0, tzinfo=timezone.utc),
+                    ),
+                    (
+                        2,
+                        "Second Post",
+                        None,
+                        Decimal("0.00"),
+                        date(2026, 12, 12),
+                    ),
+                ],
+                "settings": [
+                    ("base_url", "https://b.example.com"),
+                    ("template", "corp-blue"),
+                ],
+            }
+        )
         self.tx_tables = tx_tables
         self.tx_columns = tx_columns
         self.fail_query = fail_query
@@ -292,9 +304,7 @@ class TestSQLiteSimulatorLifecycle(unittest.TestCase):
             tok_secret = conn.execute(
                 "SELECT setting_value FROM site_settings WHERE setting_key='token_secret'"
             ).fetchone()[0]
-            articles_text = " ".join(
-                r[0] for r in conn.execute("SELECT body FROM articles").fetchall()
-            )
+            articles_text = " ".join(r[0] for r in conn.execute("SELECT body FROM articles").fetchall())
         finally:
             conn.close()
 
@@ -541,7 +551,11 @@ class TestSQLiteSimulatorSecurityRejections(unittest.TestCase):
             self.good_snap,
             self.tmp / "bad_table_rows.snap",
             lambda recs: [
-                ({**r, "row_count": 999999} if r.get("type") == "table_end" and r.get("name") == "articles" else r)
+                (
+                    {**r, "row_count": 999999}
+                    if r.get("type") == "table_end" and r.get("name") == "articles"
+                    else r
+                )
                 for r in recs
             ],
             recompute_footer=True,
@@ -553,10 +567,7 @@ class TestSQLiteSimulatorSecurityRejections(unittest.TestCase):
         bad_total_rows = _rewrite_snapshot_lines(
             self.good_snap,
             self.tmp / "bad_total_rows.snap",
-            lambda recs: [
-                ({**r, "total_rows": 999999} if r.get("type") == "footer" else r)
-                for r in recs
-            ],
+            lambda recs: [({**r, "total_rows": 999999} if r.get("type") == "footer" else r) for r in recs],
             recompute_footer=True,
         )
         with self.assertRaises(snapshot.SnapshotLimitError):
@@ -708,9 +719,7 @@ class TestSQLiteSimulatorSecurityRejections(unittest.TestCase):
         snapshot.seed(trigger_db, "trig.example.com", "tpl1", "m1")
         conn = sqlite3.connect(str(trigger_db))
         try:
-            conn.execute(
-                "CREATE TRIGGER rogue_trig AFTER INSERT ON articles BEGIN SELECT 1; END"
-            )
+            conn.execute("CREATE TRIGGER rogue_trig AFTER INSERT ON articles BEGIN SELECT 1; END")
             conn.commit()
         finally:
             conn.close()
@@ -864,9 +873,7 @@ class TestMySQLReadOnlyPreflightAndExport(unittest.TestCase):
 
         # 3. View with cross-schema definition must block AND never leak SQL
         conn_view = FakeMySQLConnection(
-            views=[
-                ("v_all", "DEFINER", "SELECT * FROM master_db.users WHERE pw='SECRET_VW'")
-            ]
+            views=[("v_all", "DEFINER", "SELECT * FROM master_db.users WHERE pw='SECRET_VW'")]
         )
         rep_view = snapshot.preflight_mysql_database(conn_view, "site_b")
         self.assertTrue(rep_view.blocked)
@@ -874,9 +881,7 @@ class TestMySQLReadOnlyPreflightAndExport(unittest.TestCase):
         self.assertNotIn("SECRET_VW", json.dumps(rep_view.to_dict()))
 
         # 4. Scheduled event must block
-        conn_event = FakeMySQLConnection(
-            events=[("ev_cleanup", "ENABLED", "RECURRING")]
-        )
+        conn_event = FakeMySQLConnection(events=[("ev_cleanup", "ENABLED", "RECURRING")])
         rep_event = snapshot.preflight_mysql_database(conn_event, "site_b")
         self.assertTrue(rep_event.blocked)
         self.assertIn("EVENTS_PRESENT", {b.code for b in rep_event.blockers})
@@ -991,15 +996,11 @@ class TestMySQLReadOnlyPreflightAndExport(unittest.TestCase):
         # Export exceeding max_bytes or max_rows aborts and leaves no destination file.
         conn_lim = FakeMySQLConnection()
         with self.assertRaises(snapshot.SnapshotLimitError):
-            snapshot.export_mysql_snapshot(
-                conn_lim, "site_b", self.tmp / "lim_bytes.snap", max_bytes=120
-            )
+            snapshot.export_mysql_snapshot(conn_lim, "site_b", self.tmp / "lim_bytes.snap", max_bytes=120)
         self.assertFalse((self.tmp / "lim_bytes.snap").exists())
 
         with self.assertRaises(snapshot.SnapshotLimitError):
-            snapshot.export_mysql_snapshot(
-                conn_lim, "site_b", self.tmp / "lim_rows.snap", max_rows=2
-            )
+            snapshot.export_mysql_snapshot(conn_lim, "site_b", self.tmp / "lim_rows.snap", max_rows=2)
         self.assertFalse((self.tmp / "lim_rows.snap").exists())
 
     def test_mysql_write_is_hard_locked_and_raw_sql_rejected(self) -> None:

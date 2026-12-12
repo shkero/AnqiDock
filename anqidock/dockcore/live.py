@@ -111,9 +111,7 @@ _KV_SECRET_RE = re.compile(
     r"(?:'[^']*'|\"[^\"]*\"|[^\s,;)'\"&]+)",
     re.IGNORECASE,
 )
-_URL_USERINFO_RE = re.compile(
-    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:)(?P<pw>[^@\s/]+)(?P<at>@)"
-)
+_URL_USERINFO_RE = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:)(?P<pw>[^@\s/]+)(?P<at>@)")
 _IDENTIFIED_BY_RE = re.compile(
     r"(\bIDENTIFIED\s+BY\s+)(?:'[^']*'|\"[^\"]*\"|\S+)",
     re.IGNORECASE,
@@ -188,7 +186,11 @@ class _Redactor:
                 if parent_key in text_keys:
                     return self.sanitize(node)
                 # Still strip URL userinfo or JSON/KV credential fragments if any ever slipped in.
-                return sanitize_text(node, self._secrets) if "://" in node or "=" in node or ":" in node else node
+                return (
+                    sanitize_text(node, self._secrets)
+                    if "://" in node or "=" in node or ":" in node
+                    else node
+                )
             if isinstance(node, list):
                 return [_walk(item, parent_key) for item in node]
             if isinstance(node, dict):
@@ -308,7 +310,9 @@ def _is_forbidden_system_path(path_str: str) -> bool:
             return True
         for env_key in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
             env_val = os.environ.get(env_key)
-            if env_val and _is_within_root(win_low, os.path.normcase(os.path.realpath(env_val)), allow_equal=True):
+            if env_val and _is_within_root(
+                win_low, os.path.normcase(os.path.realpath(env_val)), allow_equal=True
+            ):
                 return True
     home = os.path.expanduser("~")
     if home and home not in ("~", "/"):
@@ -398,7 +402,9 @@ def _validate_controlled_dir(
     cleaned = raw_path.strip()
     if _has_raw_traversal(cleaned):
         return ("bad", _norm_display_path(cleaned), "目录路径包含非法穿越段", True)
-    is_abs = os.path.isabs(cleaned) or (os.name == "nt" and cleaned.startswith("/") and not cleaned.startswith("//"))
+    is_abs = os.path.isabs(cleaned) or (
+        os.name == "nt" and cleaned.startswith("/") and not cleaned.startswith("//")
+    )
     if not is_abs:
         return ("bad", _norm_display_path(cleaned), "目录路径必须为绝对路径", True)
 
@@ -410,24 +416,52 @@ def _validate_controlled_dir(
         st = os.lstat(norm_path)
     except FileNotFoundError:
         parent_real = os.path.realpath(os.path.dirname(norm_path))
-        if not any(_is_within_root(os.path.join(parent_real, os.path.basename(norm_path)), r) for r in allowed_roots):
+        if not any(
+            _is_within_root(os.path.join(parent_real, os.path.basename(norm_path)), r)
+            for r in allowed_roots
+        ):
             return ("bad", _norm_display_path(cleaned), "目录不在受控站点根路径范围内", True)
         return ("bad", _norm_display_path(cleaned), f"目录不存在 ({_norm_display_path(cleaned)})", False)
     except PermissionError:
-        return ("unknown", _norm_display_path(cleaned), f"目录无权限读取 ({_norm_display_path(cleaned)})", True)
+        return (
+            "unknown",
+            _norm_display_path(cleaned),
+            f"目录无权限读取 ({_norm_display_path(cleaned)})",
+            True,
+        )
     except OSError:
-        return ("unknown", _norm_display_path(cleaned), f"目录状态读取异常 ({_norm_display_path(cleaned)})", True)
+        return (
+            "unknown",
+            _norm_display_path(cleaned),
+            f"目录状态读取异常 ({_norm_display_path(cleaned)})",
+            True,
+        )
 
     if _is_link_or_reparse(st):
-        return ("bad", _norm_display_path(cleaned), f"目录为符号链接，已拒绝跟随 ({_norm_display_path(cleaned)})", True)
+        return (
+            "bad",
+            _norm_display_path(cleaned),
+            f"目录为符号链接，已拒绝跟随 ({_norm_display_path(cleaned)})",
+            True,
+        )
     if not stat.S_ISDIR(st.st_mode):
-        return ("bad", _norm_display_path(cleaned), f"路径不是有效目录 ({_norm_display_path(cleaned)})", True)
+        return (
+            "bad",
+            _norm_display_path(cleaned),
+            f"路径不是有效目录 ({_norm_display_path(cleaned)})",
+            True,
+        )
 
     parent_real_expected = os.path.realpath(os.path.dirname(norm_path))
     real_path = os.path.realpath(norm_path)
     expected_leaf_real = os.path.join(parent_real_expected, os.path.basename(real_path))
     if _canon_key(real_path) != _canon_key(expected_leaf_real):
-        return ("bad", _norm_display_path(cleaned), f"目录为符号链接跳转 ({_norm_display_path(cleaned)})", True)
+        return (
+            "bad",
+            _norm_display_path(cleaned),
+            f"目录为符号链接跳转 ({_norm_display_path(cleaned)})",
+            True,
+        )
     if _is_forbidden_system_path(real_path):
         return ("bad", _norm_display_path(cleaned), "目录真实路径指向受保护系统目录，拒绝访问", True)
 
@@ -456,7 +490,12 @@ def _validate_controlled_dir(
         try:
             seg_st = os.lstat(probe_cur)
             if _is_link_or_reparse(seg_st):
-                return ("bad", _norm_display_path(cleaned), f"目录路径包含符号链接段 ({_norm_display_path(cleaned)})", True)
+                return (
+                    "bad",
+                    _norm_display_path(cleaned),
+                    f"目录路径包含符号链接段 ({_norm_display_path(cleaned)})",
+                    True,
+                )
         except OSError:
             pass
 
@@ -672,7 +711,9 @@ def _compute_instance_fingerprint(machine_seed: str, real_dir: str, port: int) -
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def _looks_like_anqi_executable(file_path: str, parent_real: str, hinted_name: Optional[str] = None) -> bool:
+def _looks_like_anqi_executable(
+    file_path: str, parent_real: str, hinted_name: Optional[str] = None
+) -> bool:
     """Verify whether a regular non-symlink file inside ``parent_real`` is a plausible AnqiCMS binary."""
     base = os.path.basename(file_path)
     low = base.lower()
@@ -709,12 +750,17 @@ def _looks_like_anqi_executable(file_path: str, parent_real: str, hinted_name: O
         return False
 
     # ELF binary (\x7fELF), Windows PE binary (MZ), or Mach-O magic.
-    if header.startswith(b"\x7fELF") or header.startswith(b"MZ") or header[:4] in {
-        b"\xfe\xed\xfa\xce",
-        b"\xfe\xed\xfa\xcf",
-        b"\xce\xfa\xed\xfe",
-        b"\xcf\xfa\xed\xfe",
-    }:
+    if (
+        header.startswith(b"\x7fELF")
+        or header.startswith(b"MZ")
+        or header[:4]
+        in {
+            b"\xfe\xed\xfa\xce",
+            b"\xfe\xed\xfa\xcf",
+            b"\xce\xfa\xed\xfe",
+            b"\xcf\xfa\xed\xfe",
+        }
+    ):
         return True
 
     # In tests, a stub binary might be created with an executable bit or explicit run_file / anqi* binary name.
@@ -725,9 +771,11 @@ def _looks_like_anqi_executable(file_path: str, parent_real: str, hinted_name: O
     is_exec_mode = bool(st.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
     if hinted_name and os.path.basename(hinted_name) == base and len(header) >= 4:
         return True
-    if (low in {"anqicms", "anqi", "anqicms.exe", "anqi.exe"} or low.startswith("anqicms")) and (
-        os.name == "nt" or is_exec_mode
-    ) and len(header) >= 4:
+    if (
+        (low in {"anqicms", "anqi", "anqicms.exe", "anqi.exe"} or low.startswith("anqicms"))
+        and (os.name == "nt" or is_exec_mode)
+        and len(header) >= 4
+    ):
         return True
     return False
 
@@ -761,7 +809,11 @@ def _verify_instance_ownership(
 
     # Check hinted binary first if inside real_dir.
     if hinted_exec:
-        cand = hinted_exec if os.path.isabs(hinted_exec) else os.path.join(real_dir, os.path.basename(hinted_exec))
+        cand = (
+            hinted_exec
+            if os.path.isabs(hinted_exec)
+            else os.path.join(real_dir, os.path.basename(hinted_exec))
+        )
         if _is_within_root(os.path.normpath(cand), real_dir, allow_equal=False):
             if _looks_like_anqi_executable(cand, real_dir, hinted_name=hinted_exec):
                 found_binary = os.path.realpath(cand)
@@ -824,7 +876,11 @@ def _probe_instance_runtime(
         return (False, None, None)
 
     if proc_alive is False:
-        return (False, None, f"本机端口 127.0.0.1:{port} 正在监听，但面板进程核验与当前实例可执行文件不匹配")
+        return (
+            False,
+            None,
+            f"本机端口 127.0.0.1:{port} 正在监听，但面板进程核验与当前实例可执行文件不匹配",
+        )
 
     # Optional non-redirecting loopback readiness probe against AnqiCMS /__startup.
     startup_phase: Optional[str] = None
@@ -930,7 +986,9 @@ def _parse_upstream_target(raw_url: Any) -> tuple[Optional[str], Optional[int]]:
         return (None, None)
 
 
-def _extract_proxy_rules_from_config(proj_cfg: dict[str, Any], site_status: Any) -> tuple[list[dict[str, Any]], bool]:
+def _extract_proxy_rules_from_config(
+    proj_cfg: dict[str, Any], site_status: Any
+) -> tuple[list[dict[str, Any]], bool]:
     """Normalize proxy rules from Baota ``project_config`` JSON variants."""
     raw_list: list[Any] = []
     for key in ("proxys", "proxies", "proxy_list", "proxy_info"):
@@ -1049,7 +1107,11 @@ def _inspect_vhost_conf(
 
         state, raw_bytes, err = _read_regular_file_bounded(fpath, vhost_real, max_bytes=MAX_CONFIG_BYTES)
         if state != "ok" or raw_bytes is None:
-            return ("unknown" if state == "unknown" else "bad", None, f"Nginx 配置文件 {fname} 无法安全读取: {err}")
+            return (
+                "unknown" if state == "unknown" else "bad",
+                None,
+                f"Nginx 配置文件 {fname} 无法安全读取: {err}",
+            )
 
         active_chunks = [
             "\n".join(
@@ -1260,13 +1322,14 @@ def _read_panel_snapshot(
             and any(k in parsed_cfg for k in ("proxys", "proxies", "proxy_list", "proxy_pass", "proxysite"))
         )
         is_go = ptype == "go" or (
-            not is_proxy
-            and any(k in parsed_cfg for k in ("run_file", "project_exe"))
+            not is_proxy and any(k in parsed_cfg for k in ("run_file", "project_exe"))
         )
 
         if is_proxy:
             rules, custom_rules = _extract_proxy_rules_from_config(parsed_cfg, sstatus_raw)
-            v_state, v_info, v_issue = _inspect_vhost_conf(vhost_dir, sname, prefix_candidates=("proxy_", ""))
+            v_state, v_info, v_issue = _inspect_vhost_conf(
+                vhost_dir, sname, prefix_candidates=("proxy_", "")
+            )
             if v_info and v_info.get("custom_rules"):
                 custom_rules = True
             if not rules and v_info and v_info.get("proxy_pass"):
@@ -1344,14 +1407,25 @@ def _classify_mysql_exception(exc: BaseException, db_label: str, redactor: _Reda
 
     if isinstance(exc, PermissionError) or errno in _MYSQL_PERM_OR_AUTH_ERRNOS:
         code_note = f" (MySQL {errno})" if errno else ""
-        return ("unknown", redactor.sanitize(f"数据库 {db_label} 账号认证失败或无读取权限{code_note}，核对状态未知"))
+        return (
+            "unknown",
+            redactor.sanitize(f"数据库 {db_label} 账号认证失败或无读取权限{code_note}，核对状态未知"),
+        )
 
-    if isinstance(exc, (TimeoutError, socket.timeout, ConnectionError)) or errno in _MYSQL_TIMEOUT_OR_CONN_ERRNOS:
+    if (
+        isinstance(exc, (TimeoutError, socket.timeout, ConnectionError))
+        or errno in _MYSQL_TIMEOUT_OR_CONN_ERRNOS
+    ):
         code_note = f" (MySQL {errno})" if errno else ""
-        return ("unknown", redactor.sanitize(f"数据库 {db_label} 连接或查询超时/中断{code_note}，核对状态未知"))
+        return (
+            "unknown",
+            redactor.sanitize(f"数据库 {db_label} 连接或查询超时/中断{code_note}，核对状态未知"),
+        )
 
     msg_low = str(exc).lower()
-    if any(tok in msg_low for tok in ("timed out", "timeout", "gone away", "lost connection", "can't connect")):
+    if any(
+        tok in msg_low for tok in ("timed out", "timeout", "gone away", "lost connection", "can't connect")
+    ):
         code_note = f" (MySQL {errno})" if errno else ""
         return ("unknown", redactor.sanitize(f"数据库 {db_label} 连接或查询超时{code_note}，核对状态未知"))
 
@@ -1481,7 +1555,9 @@ def _query_subsite_settings(
     cursor = None
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT `key`, `value` FROM `settings` WHERE `key` IN ('system', 'storage', 'multi_lang')")
+        cursor.execute(
+            "SELECT `key`, `value` FROM `settings` WHERE `key` IN ('system', 'storage', 'multi_lang')"
+        )
         fetched = cursor.fetchall()
         rows = _rows_to_dicts(cursor, fetched, ("key", "value"))
     except Exception as exc:
@@ -1527,7 +1603,11 @@ def _query_subsite_settings(
         cms_hosts.append(primary_domain)
     for extra_key in ("front_url", "mobile_url", "admin_url"):
         _, extra_host, _, ok_url = _parse_site_url(sys_cfg.get(extra_key))
-        if ok_url and extra_host and all(_canonical_host_key(extra_host) != _canonical_host_key(x) for x in cms_hosts):
+        if (
+            ok_url
+            and extra_host
+            and all(_canonical_host_key(extra_host) != _canonical_host_key(x) for x in cms_hosts)
+        ):
             cms_hosts.append(extra_host)
 
     tpl_raw = sys_cfg.get("template_name")
@@ -1576,8 +1656,13 @@ def _query_subsite_settings(
                                 pass
                             if multi_lang_site_type == "single" and multi_lang_type == "domain":
                                 _, ml_host, _, ok_ml = _parse_site_url(sub.get("base_url"))
-                                if ok_ml and ml_host and all(
-                                    _canonical_host_key(ml_host) != _canonical_host_key(x) for x in cms_hosts
+                                if (
+                                    ok_ml
+                                    and ml_host
+                                    and all(
+                                        _canonical_host_key(ml_host) != _canonical_host_key(x)
+                                        for x in cms_hosts
+                                    )
                                 ):
                                     cms_hosts.append(ml_host)
         except ValueError:
@@ -1591,7 +1676,9 @@ def _query_subsite_settings(
         "base_uri": base_uri,
         "cms_hosts": cms_hosts,
         "template": template,
-        "site_close": int(sys_cfg.get("site_close") or 0) if str(sys_cfg.get("site_close") or "0").isdigit() else 0,
+        "site_close": int(sys_cfg.get("site_close") or 0)
+        if str(sys_cfg.get("site_close") or "0").isdigit()
+        else 0,
         "external_storage": external_storage,
         "storage_type": storage_type,
         "multi_lang_open": multi_lang_open,
@@ -1641,7 +1728,9 @@ def _check_panel_db_registration(
     issues: list[str] = []
     panel_user = str(matched.get("username") or "").strip()
     if panel_user and effective_user and panel_user != effective_user:
-        issues.append(f"数据库 {db_name} 宝塔登记账号 ({panel_user}) 与站点实际连接账号 ({effective_user}) 不一致")
+        issues.append(
+            f"数据库 {db_name} 宝塔登记账号 ({panel_user}) 与站点实际连接账号 ({effective_user}) 不一致"
+        )
     return ("ok", panel_db_id, issues)
 
 
@@ -1742,7 +1831,9 @@ def _reconcile_proxy_for_site(
                     issues_go.append(f"默认主站绑定的宝塔 Go 项目 #{panel_go_site['id']} 处于停用状态")
                 if conflicting_other:
                     state_go = "bad"
-                    issues_go.append(f"域名 {domain} 同时与其他宝塔站点冲突: {', '.join(conflicting_other)}")
+                    issues_go.append(
+                        f"域名 {domain} 同时与其他宝塔站点冲突: {', '.join(conflicting_other)}"
+                    )
                 return {
                     "state": state_go,
                     "proxy_id": None,
@@ -1753,7 +1844,9 @@ def _reconcile_proxy_for_site(
                     "issues": issues_go,
                 }
 
-        issues_none = [f"未找到匹配的宝塔原生反代项目（规范域名 {domain}，期望上游 127.0.0.1:{instance_port}）"]
+        issues_none = [
+            f"未找到匹配的宝塔原生反代项目（规范域名 {domain}，期望上游 127.0.0.1:{instance_port}）"
+        ]
         if conflicting_other:
             issues_none.append(f"域名已被宝塔非反代项目占用: {', '.join(conflicting_other)}")
         return {
@@ -1824,7 +1917,9 @@ def _reconcile_proxy_for_site(
         if not u_host or not _is_local_host(u_host) or u_port != instance_port:
             state = "bad"
             up_desc = f"{u_host or '未知'}:{u_port or '?'}"
-            issues.append(f"反代项目 #{proxy_id} 上游地址 ({up_desc}) 与本机实例端口 127.0.0.1:{instance_port} 不符")
+            issues.append(
+                f"反代项目 #{proxy_id} 上游地址 ({up_desc}) 与本机实例端口 127.0.0.1:{instance_port} 不符"
+            )
 
         actual_proxy_host = str(chosen_rule.get("proxy_host") or "").strip()
         is_passthrough_var = actual_proxy_host.lower() in {"$host", "$http_host"}
@@ -1840,7 +1935,9 @@ def _reconcile_proxy_for_site(
                 unrecognized = [
                     pd
                     for pd in proxy_domains
-                    if not any(_canonical_host_key(pd) == _canonical_host_key(ch) for ch in effective_cms_hosts)
+                    if not any(
+                        _canonical_host_key(pd) == _canonical_host_key(ch) for ch in effective_cms_hosts
+                    )
                 ]
                 if unrecognized:
                     state = "bad"
@@ -1867,9 +1964,15 @@ def _reconcile_proxy_for_site(
             elif not v_info.get("has_include"):
                 state = "bad"
                 issues.append(f"反代项目 #{proxy_id} Nginx 配置文件未检出 proxy_pass 转发指令")
-            if vh_hdr and actual_proxy_host and _canonical_host_key(vh_hdr) != _canonical_host_key(actual_proxy_host):
+            if (
+                vh_hdr
+                and actual_proxy_host
+                and _canonical_host_key(vh_hdr) != _canonical_host_key(actual_proxy_host)
+            ):
                 state = "bad"
-                issues.append(f"反代项目 #{proxy_id} Nginx 生效 Host ({vh_hdr}) 与面板规则 ({actual_proxy_host}) 不一致")
+                issues.append(
+                    f"反代项目 #{proxy_id} Nginx 生效 Host ({vh_hdr}) 与面板规则 ({actual_proxy_host}) 不一致"
+                )
 
     if custom_rules:
         issues.append(f"反代项目 #{proxy_id} 含自定义复杂 Nginx 规则，修复或迁移时需人工确认差异")
@@ -2074,7 +2177,14 @@ def _evaluate_backup_records(
     latest = records[0]
     addtime = str(latest.get("addtime") or "").strip() or None
     raw_status = latest.get("status")
-    if raw_status is not None and str(raw_status).strip().lower() in {"0", "-1", "false", "failed", "error", "fail"}:
+    if raw_status is not None and str(raw_status).strip().lower() in {
+        "0",
+        "-1",
+        "false",
+        "failed",
+        "error",
+        "fail",
+    }:
         return ("failed", None, f"最近一次备份记录状态为失败 ({addtime or '时间未知'})")
 
     raw_size = latest.get("size")
@@ -2154,7 +2264,9 @@ def _inspect_site_backup(
             bpid = None
 
         if btype == "1":
-            if (db_name and bname.lower() == db_name.lower()) or (panel_db_id is not None and bpid == panel_db_id):
+            if (db_name and bname.lower() == db_name.lower()) or (
+                panel_db_id is not None and bpid == panel_db_id
+            ):
                 db_records.append(row)
         elif btype == "0":
             if (proxy_id is not None and bpid == proxy_id) or (
@@ -2166,7 +2278,11 @@ def _inspect_site_backup(
         db_status, db_time, db_detail = ("unknown", None, "数据库名未知，无法匹配数据库备份")
     elif not db_records and panel_snap.get("databases_state") != "ok":
         # Without databases.id mapping, pid-only backup rows cannot be ruled out!
-        db_status, db_time, db_detail = ("unknown", None, "宝塔 databases 表不可读，无法排除按 ID 关联的备份记录")
+        db_status, db_time, db_detail = (
+            "unknown",
+            None,
+            "宝塔 databases 表不可读，无法排除按 ID 关联的备份记录",
+        )
     else:
         db_status, db_time, db_detail = _evaluate_backup_records(db_records, backup_roots, enforce_files)
 
@@ -2224,7 +2340,9 @@ def _reconcile_single_instance(
         return (None, evidence)
 
     cfg_path = os.path.join(real_dir, "config.json")
-    cfg_state, cfg_bytes, cfg_err = _read_regular_file_bounded(cfg_path, real_dir, max_bytes=MAX_CONFIG_BYTES)
+    cfg_state, cfg_bytes, cfg_err = _read_regular_file_bounded(
+        cfg_path, real_dir, max_bytes=MAX_CONFIG_BYTES
+    )
     if cfg_state != "ok" or cfg_bytes is None:
         evidence.append(f"实例目录 {display_dir} 的 config.json 无法安全读取：{cfg_err}")
         return (None, evidence)
@@ -2467,15 +2585,21 @@ def _reconcile_single_instance(
             protect_reasons.append("数据库连接地址非本机回环")
 
         shared_db_peers = [x for x in db_usage.get(eff_db.lower(), []) if x != sid] if eff_db else []
-        shared_db = bool(shared_db_peers) or (sid != 1 and eff_db and eff_db.lower() == main_db_name.lower())
+        shared_db = bool(shared_db_peers) or (
+            sid != 1 and eff_db and eff_db.lower() == main_db_name.lower()
+        )
         if shared_db:
             reg_state = "bad"
             issues.append(f"多站共用同一数据库 {eff_db}，阻断单站独立变更")
             protect_reasons.append(f"与其他站点共用数据库 {eff_db}")
 
         norm_h = "127.0.0.1" if eff_host.lower() in {"", "localhost"} else eff_host.lower()
-        shared_user_peers = [x for x in user_usage.get((norm_h, eff_port, eff_user), []) if x != sid] if eff_user else []
-        shared_db_user = bool(shared_user_peers) or (sid != 1 and eff_user == main_db_user and bool(main_db_user))
+        shared_user_peers = (
+            [x for x in user_usage.get((norm_h, eff_port, eff_user), []) if x != sid] if eff_user else []
+        )
+        shared_db_user = bool(shared_user_peers) or (
+            sid != 1 and eff_user == main_db_user and bool(main_db_user)
+        )
         if shared_db_user:
             cleanup_guards.append(f"数据库账号 {eff_user} 被多站共用，清源时严禁连带删账号")
 
@@ -2492,7 +2616,11 @@ def _reconcile_single_instance(
             issues.append("主库登记目录与其他站点或主实例重合")
             protect_reasons.append("与其他站点共用物理目录")
 
-        if sid == 1 and item["raw_root"] and _canon_key(_norm_display_path(item["raw_root"])) != _canon_key(real_dir):
+        if (
+            sid == 1
+            and item["raw_root"]
+            and _canon_key(_norm_display_path(item["raw_root"])) != _canon_key(real_dir)
+        ):
             issues.append(
                 f"主站 websites.root_path ({_norm_display_path(item['raw_root'])}) 与当前实例目录 ({display_dir}) 不一致，运行时以实例目录为准"
             )
@@ -2577,7 +2705,9 @@ def _reconcile_single_instance(
             if multi_lang_open and (multi_lang_site_type == "multi" or multi_lang_sub_ids):
                 protect_reasons.append("启用多语言多站点关联")
 
-        panel_db_state, panel_db_id, panel_db_issues = _check_panel_db_registration(eff_db, eff_user, panel_snap)
+        panel_db_state, panel_db_id, panel_db_issues = _check_panel_db_registration(
+            eff_db, eff_user, panel_snap
+        )
         issues.extend(panel_db_issues)
 
         if shared_db:
@@ -2624,7 +2754,9 @@ def _reconcile_single_instance(
         combined_hosts: list[str] = []
         for h in ([domain] if domain else []) + cms_hosts + list(proxy_res.get("proxy_domains") or []):
             nh = _normalize_hostname(h)
-            if nh and all(_canonical_host_key(nh) != _canonical_host_key(existing) for existing in combined_hosts):
+            if nh and all(
+                _canonical_host_key(nh) != _canonical_host_key(existing) for existing in combined_hosts
+            ):
                 combined_hosts.append(nh)
 
         # --- Dimension 3: 目录 (Physical directory) ---
@@ -2775,7 +2907,10 @@ def _reconcile_single_instance(
             if p["id"] in claimed_proxy_ids:
                 continue
             rules = p.get("rules") or []
-            if any(r.get("upstream_port") == port and _is_local_host(r.get("upstream_host") or "") for r in rules):
+            if any(
+                r.get("upstream_port") == port and _is_local_host(r.get("upstream_host") or "")
+                for r in rules
+            ):
                 if has_unknown_subdb:
                     evidence.append(
                         f"反代项目 #{p['id']} ({p.get('name')}) 指向端口 :{port} 但暂未认领；因存在未完成核对的子库 (unknown)，严禁判定为孤儿反代"
@@ -2811,7 +2946,9 @@ def discover(
     vhost_dir: Optional[str] = DEFAULT_VHOST_NGINX_DIR,
     panel_module: Any = None,
     mysql_connect: Optional[Callable[..., Any]] = None,
-    probe_runtime: Optional[Callable[[int, Optional[str]], tuple[bool, Optional[str], Optional[str]]]] = None,
+    probe_runtime: Optional[
+        Callable[[int, Optional[str]], tuple[bool, Optional[str], Optional[str]]]
+    ] = None,
     machine_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """Discover local AnqiCMS instances and perform read-only, sanitized 4-way reconciliation.
@@ -2977,7 +3114,9 @@ def discover(
                 if s["root"]:
                     cross_root_map.setdefault(_canon_key(s["root"]), []).append((inst["name"], s))
                 if s["domain"] and not _is_local_host(s["domain"]):
-                    cross_domain_map.setdefault(_canonical_host_key(s["domain"]), []).append((inst["name"], s))
+                    cross_domain_map.setdefault(_canonical_host_key(s["domain"]), []).append(
+                        (inst["name"], s)
+                    )
 
         for p_num, p_insts in port_map.items():
             if len(p_insts) > 1:

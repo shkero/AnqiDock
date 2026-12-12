@@ -68,6 +68,7 @@ class TestScanAndPack(unittest.TestCase):
             if move.call_count == 1:
                 raise denied
             rename(old, new)
+
         with patch.object(os, "rename", side_effect=transient) as move:
             transfer._atomic_publish_directory(stage, dest)
         self.assertEqual((dest / "content").read_bytes(), b"verified")
@@ -77,8 +78,10 @@ class TestScanAndPack(unittest.TestCase):
         stage.mkdir()
         denied = PermissionError("sharing violation")
         denied.winerror = 32
-        with patch.object(os, "rename", side_effect=denied) as move, patch.object(
-                transfer.time, "sleep", side_effect=lambda _: _write(dest / "other", b"existing")):
+        with (
+            patch.object(os, "rename", side_effect=denied) as move,
+            patch.object(transfer.time, "sleep", side_effect=lambda _: _write(dest / "other", b"existing")),
+        ):
             with self.assertRaises(transfer.TransferSecurityError):
                 transfer._atomic_publish_directory(stage, dest)
             self.assertEqual(move.call_count, 1)
@@ -280,8 +283,13 @@ class TestUnpackSecurity(unittest.TestCase):
 
     def test_rejects_traversal_absolute_backslash_drive(self) -> None:
         bad_names = [
-            "../escape.txt", "config.json", "data/mysql", "public/.user.ini",
-            "template/old.sql.gz", "public/logs/trace", "public/test:stream",
+            "../escape.txt",
+            "config.json",
+            "data/mysql",
+            "public/.user.ini",
+            "template/old.sql.gz",
+            "public/logs/trace",
+            "public/test:stream",
             "template/../../escape.txt",
             "/etc/passwd",
             "template\\evil.txt",
@@ -376,9 +384,7 @@ class TestUnpackSecurity(unittest.TestCase):
         self.assertFalse(
             transfer.receive(dest2, "gen-2", 0, p0, _sha256(p0), len(full), _sha256(full), 100)
         )
-        self.assertTrue(
-            transfer.receive(dest2, "gen-2", 1, p1, _sha256(p1), len(full), _sha256(full), 100)
-        )
+        self.assertTrue(transfer.receive(dest2, "gen-2", 1, p1, _sha256(p1), len(full), _sha256(full), 100))
         self.assertEqual(dest2.read_bytes(), full)
 
 
@@ -418,9 +424,7 @@ class TestChunkedReceive(unittest.TestCase):
         self.assertFalse(status["completed"])
 
         # Phase 2: resume with final chunk 2
-        done = transfer.receive(
-            dest, "gen-1", 2, chunks[2], _sha256(chunks[2]), total, full_sha, total * 2
-        )
+        done = transfer.receive(dest, "gen-1", 2, chunks[2], _sha256(chunks[2]), total, full_sha, total * 2)
         self.assertTrue(done)
         self.assertTrue(dest.is_file())
         self.assertEqual(dest.read_bytes(), payload)
@@ -467,10 +471,12 @@ class TestChunkedReceive(unittest.TestCase):
         sha = _sha256(b"abcdef")
         args = (dest, "original", 0, b"abc", _sha256(b"abc"), 6, sha, 6)
         write = transfer._write_json_atomic
+
         def lose_index(path, state):
             if state["received_bytes"]:
                 raise ConnectionError("lost journal update")
             write(path, state)
+
         with patch.object(transfer, "_write_json_atomic", side_effect=lose_index):
             with self.assertRaises(ConnectionError):
                 transfer.receive(*args)
@@ -487,21 +493,24 @@ class TestChunkedReceive(unittest.TestCase):
         dest = self.base / "racing"
         sha = _sha256(b"intended")
         link = os.link
+
         def claim(first, second):
             Path(second).write_bytes(b"other")
             link(first, second)
+
         with patch.object(os, "link", side_effect=claim):
             with self.assertRaises(FileExistsError):
-                transfer.receive(dest,"original",0,b"intended",sha,8,sha,8)
+                transfer.receive(dest, "original", 0, b"intended", sha, 8, sha, 8)
         self.assertEqual(dest.read_bytes(), b"other")
 
     def test_lost_assembly_and_preexisting_file(self):
         from unittest.mock import patch
+
         dest = self.base / "stage.bin"
         payload = b"complete"
         sha = _sha256(payload)
         dest.write_bytes(b"other task")
-        args = (dest,"original",0,payload,sha,len(payload),sha,100)
+        args = (dest, "original", 0, payload, sha, len(payload), sha, 100)
         with self.assertRaises(transfer.TransferGenerationError):
             transfer.receive(*args)
         self.assertEqual(dest.read_bytes(), b"other task")
@@ -514,7 +523,7 @@ class TestChunkedReceive(unittest.TestCase):
         with self.assertRaises(transfer.TransferGenerationError):
             transfer.recover_finalization(dest, "other", sha, len(payload))
         transfer.recover_finalization(dest, "original", sha, len(payload))
-        self.assertEqual(dest.read_bytes(),payload)
+        self.assertEqual(dest.read_bytes(), payload)
 
     def test_truncation_corrupt_full_sha_and_disk_tamper_defenses(self) -> None:
         p0, p1 = b"part-zero", b"part-one!"
@@ -647,9 +656,7 @@ class TestChunkedReceive(unittest.TestCase):
 
         def send_dup(_: int) -> str:
             try:
-                transfer.receive(
-                    dest2, "gen-race", 0, p0, _sha256(p0), len(full2), _sha256(full2), 1024
-                )
+                transfer.receive(dest2, "gen-race", 0, p0, _sha256(p0), len(full2), _sha256(full2), 1024)
                 return "ok"
             except transfer.TransferReplayError:
                 return "replay"

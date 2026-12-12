@@ -19,46 +19,79 @@ from scripts.build import build, MANIFEST
 
 class PanelTests(unittest.TestCase):
     def setUp(self):
-        self.session={"login":True}
-        self.request=SimpleNamespace(method="POST",path="/plugin",scheme="https",host="panel.example.org",
-            args=dict(action="a",name="anqidock",s="manage"),form={"op":"bootstrap"},
-            headers={"Origin":"https://panel.example.org","X-AnqiDock":"1"})
+        self.session = {"login": True}
+        self.request = SimpleNamespace(
+            method="POST",
+            path="/plugin",
+            scheme="https",
+            host="panel.example.org",
+            args=dict(action="a", name="anqidock", s="manage"),
+            form={"op": "bootstrap"},
+            headers={"Origin": "https://panel.example.org", "X-AnqiDock": "1"},
+        )
 
     def call(self):
-        return respond(plugin._management,self.request,self.session)
+        return respond(plugin._management, self.request, self.session)
 
     def test_panel_csrf_readonly(self):
-        self.assertEqual([m for m in vars(plugin.anqidock_main) if not m.startswith("_")],["manage"])
+        self.assertEqual([m for m in vars(plugin.anqidock_main) if not m.startswith("_")], ["manage"])
         self.session.clear()
         self.assertFalse(self.call()["ok"])
-        self.session["login"]=True
-        self.request.path="/anqidock/manage.json"
+        self.session["login"] = True
+        self.request.path = "/anqidock/manage.json"
         self.assertFalse(self.call()["ok"])
-        self.request.path="/plugin"
-        csrf=self.call()["data"]["csrf"]
-        self.request.form={"op":"state"}
+        self.request.path = "/plugin"
+        csrf = self.call()["data"]["csrf"]
+        self.request.form = {"op": "state"}
         self.assertFalse(self.call()["ok"])
-        self.request.headers["X-AnqiDock-CSRF"]=csrf
-        with patch.object(plugin.live,"discover",return_value={"instances":[],"evidence":["checked"]}):
-            state=self.call()["data"]
+        self.request.headers["X-AnqiDock-CSRF"] = csrf
+        with patch.object(plugin.live, "discover", return_value={"instances": [], "evidence": ["checked"]}):
+            state = self.call()["data"]
             self.assertFalse(state["writable"])
             self.assertFalse(state["windows"])
-        self.request.headers["Origin"]="https://other.example.org"
+        self.request.headers["Origin"] = "https://other.example.org"
         self.assertFalse(self.call()["ok"])
-        self.request.headers["Origin"]="https://panel.example.org"
-        for op in ["issue","apply","pair","start","approve","cleanup","run","resync","rename","exec"]:
-            self.request.form={"op":op}
-            result=self.call()
+        self.request.headers["Origin"] = "https://panel.example.org"
+        for op in [
+            "issue",
+            "apply",
+            "pair",
+            "start",
+            "approve",
+            "cleanup",
+            "run",
+            "resync",
+            "rename",
+            "exec",
+        ]:
+            self.request.form = {"op": op}
+            result = self.call()
             self.assertFalse(result["ok"])
-            self.assertIn("实机写入待解锁",result["message"])
+            self.assertIn("实机写入待解锁", result["message"])
 
     def test_manual_instance_preview_revalidates_ownership_and_blocks_directory_exceptions(self):
-        instance = dict(id="local", name="anqi", port=8001, running=True, sites=[
-            dict(id=2, domain="b.example.com", hosts=["b.example.com"], db="b", root="/www/wwwroot/b",
-                 proxy_id=53, protected=False, issues=["发现非空 data/"], non_empty_data=True,
-                 checks=["ok"]*4)])
+        instance = dict(
+            id="local",
+            name="anqi",
+            port=8001,
+            running=True,
+            sites=[
+                dict(
+                    id=2,
+                    domain="b.example.com",
+                    hosts=["b.example.com"],
+                    db="b",
+                    root="/www/wwwroot/b",
+                    proxy_id=53,
+                    protected=False,
+                    issues=["发现非空 data/"],
+                    non_empty_data=True,
+                    checks=["ok"] * 4,
+                )
+            ],
+        )
         data = dict(path="/www/wwwroot/anqi", port=8001, uid="local", items=["b.example.com"])
-        with patch.object(plugin.live, "discover", return_value={"instances":[instance]}) as discover:
+        with patch.object(plugin.live, "discover", return_value={"instances": [instance]}) as discover:
             result = plugin._dispatch("plan", data)
             discover.assert_called_once_with(data["path"], 8001)
             self.assertIn("域名已绑定", result["rows"][0]["errors"])
@@ -70,70 +103,87 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(site["eligible"])
 
     def test_failure_sanitization(self):
-        secret=secrets.token_urlsafe(32)
+        secret = secrets.token_urlsafe(32)
+
         def explode():
-            raise RuntimeError("SELECT private FROM x "+secret)
-        result=respond(explode)
+            raise RuntimeError("SELECT private FROM x " + secret)
+
+        result = respond(explode)
         self.assertFalse(result["ok"])
-        self.assertNotIn(secret,json.dumps(result))
-        self.assertNotIn("SELECT",json.dumps(result))
-        self.assertFalse(respond(plugin._dispatch,"discover",{"path":"/etc","port":-1}).get("data",{}).get("instances"))
+        self.assertNotIn(secret, json.dumps(result))
+        self.assertNotIn("SELECT", json.dumps(result))
+        self.assertFalse(
+            respond(plugin._dispatch, "discover", {"path": "/etc", "port": -1})
+            .get("data", {})
+            .get("instances")
+        )
 
     def test_build_and_plugin_loader(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d)
-            package=root/"anqidock.zip"
-            self.assertEqual(build(package),build(root/"another.zip"))
+            root = Path(d)
+            package = root / "anqidock.zip"
+            self.assertEqual(build(package), build(root / "another.zip"))
             with zipfile.ZipFile(package) as z:
                 self.assertIsNone(z.testzip())
-                self.assertEqual(set(n for n in z.namelist() if not n.endswith("/")),
-                                 {"anqidock/"+n for n in MANIFEST})
-                self.assertEqual(z.getinfo("anqidock/install.sh").external_attr>>16 & 0o777,0o755)
+                self.assertEqual(
+                    set(n for n in z.namelist() if not n.endswith("/")), {"anqidock/" + n for n in MANIFEST}
+                )
+                self.assertEqual(z.getinfo("anqidock/install.sh").external_attr >> 16 & 0o777, 0o755)
                 self.assertFalse(any("simulator/" in f or "design-assets" in f for f in z.namelist()))
-                self.assertEqual(json.loads(z.read("anqidock/info.json"))["name"],"anqidock")
+                self.assertEqual(json.loads(z.read("anqidock/info.json"))["name"], "anqidock")
                 self.assertTrue(z.read("anqidock/icon.png").startswith(b"\x89PNG"))
-                self.assertNotIn(b"\r",z.read("anqidock/install.sh"))
-                js=z.read("anqidock/static/app.js")
-                for word in [b"localStorage",b"sessionStorage",b"indexedDB",b"document.cookie"]:
-                    self.assertNotIn(word,js)
+                self.assertNotIn(b"\r", z.read("anqidock/install.sh"))
+                js = z.read("anqidock/static/app.js")
+                for word in [b"localStorage", b"sessionStorage", b"indexedDB", b"document.cookie"]:
+                    self.assertNotIn(word, js)
                 z.extractall(root)
-            subprocess.run([sys.executable,"-I","-B","-c",
-                "import runpy; p=runpy.run_path('anqidock_main.py'); assert 'anqidock_main' in p"],
-                cwd=root/"anqidock",check=True)
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-c",
+                    "import runpy; p=runpy.run_path('anqidock_main.py'); assert 'anqidock_main' in p",
+                ],
+                cwd=root / "anqidock",
+                check=True,
+            )
 
-    @unittest.skipUnless(os.name=="posix","Linux install script")
+    @unittest.skipUnless(os.name == "posix", "Linux install script")
     def test_install_upgrade_safe_uninstall(self):
         with tempfile.TemporaryDirectory() as d:
-            panel=Path(d)/"panel"
-            plugin_dir=panel/"plugin/anqidock"
-            package=Path(d)/"anqidock.zip"
+            panel = Path(d) / "panel"
+            plugin_dir = panel / "plugin/anqidock"
+            package = Path(d) / "anqidock.zip"
             build(package)
-            sentinel=Path(d)/"wwwroot/a.example.com/keepme"
+            sentinel = Path(d) / "wwwroot/a.example.com/keepme"
             sentinel.parent.mkdir(parents=True)
             sentinel.write_bytes(b"site-data")
-            for action in ("install","upgrade"):
+            for action in ("install", "upgrade"):
                 with zipfile.ZipFile(package) as z:
-                    z.extractall(panel/"plugin")
+                    z.extractall(panel / "plugin")
                 # Map the installation prefix into the isolated temporary panel tree.
-                for file in [plugin_dir/"install.sh",plugin_dir/"lifecycle.py"]:
-                    file.write_text(file.read_text("utf-8").replace("/www/server/panel",str(panel)),"utf-8")
-                script=plugin_dir/"install.sh"
-                subprocess.run(["sh",script,action],check=True,capture_output=True)
-                store=Ledger(panel/"data/anqidock")
-                if action=="install":
-                    store.put("keep",123)
-                self.assertEqual(store.get("keep"),123)
-                self.assertEqual(store.path.stat().st_mode&0o777,0o600)
-                self.assertEqual(store.base.stat().st_mode&0o777,0o700)
-            store.put("job/active",{"closed":False})
-            gate=Gate(store,"test")
-            gate.issue("uid",1,1024)
-            blocked=subprocess.run(["sh",script,"uninstall"],capture_output=True)
-            self.assertNotEqual(blocked.returncode,0)
+                for file in [plugin_dir / "install.sh", plugin_dir / "lifecycle.py"]:
+                    file.write_text(
+                        file.read_text("utf-8").replace("/www/server/panel", str(panel)), "utf-8"
+                    )
+                script = plugin_dir / "install.sh"
+                subprocess.run(["sh", script, action], check=True, capture_output=True)
+                store = Ledger(panel / "data/anqidock")
+                if action == "install":
+                    store.put("keep", 123)
+                self.assertEqual(store.get("keep"), 123)
+                self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(store.base.stat().st_mode & 0o777, 0o700)
+            store.put("job/active", {"closed": False})
+            gate = Gate(store, "test")
+            gate.issue("uid", 1, 1024)
+            blocked = subprocess.run(["sh", script, "uninstall"], capture_output=True)
+            self.assertNotEqual(blocked.returncode, 0)
             self.assertTrue(script.is_file())
-            store.put("job/active",{"closed":True})
-            subprocess.run(["sh",script,"uninstall"],check=True,capture_output=True)
+            store.put("job/active", {"closed": True})
+            subprocess.run(["sh", script, "uninstall"], check=True, capture_output=True)
             self.assertFalse(plugin_dir.exists())
             self.assertFalse(gate.windows())
-            self.assertEqual(store.get("keep"),123)
-            self.assertEqual(sentinel.read_bytes(),b"site-data")
+            self.assertEqual(store.get("keep"), 123)
+            self.assertEqual(sentinel.read_bytes(), b"site-data")

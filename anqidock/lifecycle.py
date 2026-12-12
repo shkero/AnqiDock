@@ -1,4 +1,5 @@
 """Only plugin code may be removed. The ledger and every site survive uninstallation."""
+
 import os
 import shutil
 import sys
@@ -9,12 +10,17 @@ from dockcore.ledger import Ledger
 
 
 def lifecycle(action, panel):
-    plugin = panel/"plugin/anqidock"
-    require(plugin.resolve() == plugin and plugin.is_dir() and not plugin.is_mount()
-            and (plugin/"anqidock_main.py").is_file(), "插件目录不符")
-    require(action in ("install","update","upgrade","uninstall"), "不支持此操作")
+    plugin = panel / "plugin/anqidock"
+    require(
+        plugin.resolve() == plugin
+        and plugin.is_dir()
+        and not plugin.is_mount()
+        and (plugin / "anqidock_main.py").is_file(),
+        "插件目录不符",
+    )
+    require(action in ("install", "update", "upgrade", "uninstall"), "不支持此操作")
     os.umask(0o077)
-    store = Ledger(panel/"data/anqidock")
+    store = Ledger(panel / "data/anqidock")
     if action == "uninstall":
         store.uninstall()
         shutil.rmtree(plugin)

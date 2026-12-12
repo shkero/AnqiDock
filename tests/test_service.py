@@ -1,4 +1,5 @@
 """Assert operator-facing state, persistent side effects and restart boundaries together."""
+
 import json
 import secrets
 import tempfile
@@ -59,8 +60,14 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("web-02", j["peer"])
         self.assertIn("web-01", self.target("poll")["jobs"][0]["peer"])
         params = dict(job=job, hash=j["hash"], confirmed=True)
-        for role, op in [("source", "approve"), ("target", "start"), ("target", "cleanup"),
-                         ("source", "issue"), ("source", "start"), ("target", "apply_sql")]:
+        for role, op in [
+            ("source", "approve"),
+            ("target", "start"),
+            ("target", "cleanup"),
+            ("source", "issue"),
+            ("source", "start"),
+            ("target", "apply_sql"),
+        ]:
             self.assertFalse(respond(self.lab.request, role, op, params)["ok"])
         self.assertEqual(self.lab.dst.state(), initial)
         self.target("revoke", **params)
@@ -99,8 +106,11 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(before, self.lab.src.state())
 
     def restriction(self):
-        self.lab.dst.mutate(lambda st: st.update(route="version_route_blocked", panel_open=True,
-                                                 whitelist=[self.lab.src.id]))
+        self.lab.dst.mutate(
+            lambda st: st.update(
+                route="version_route_blocked", panel_open=True, whitelist=[self.lab.src.id]
+            )
+        )
 
     def test_signed_cancel_and_expiry_remove_credentials(self):
         self.restriction()

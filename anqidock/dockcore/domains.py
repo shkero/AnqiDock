@@ -1,4 +1,5 @@
 """Offline PSL matching, including exception, wildcard and private rules."""
+
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -46,17 +47,23 @@ def registered(host):
         if suffix in wild and i:
             start = min(start, i - 1)
     require(0 < start < len(parts), "请使用公共后缀列表中可注册的完整域名")
-    return ".".join(parts[start - 1:])
+    return ".".join(parts[start - 1 :])
 
 
 def normalize(item):
     if isinstance(item, str):
         item = {"url": item}
-    require(type(item) is dict and set(item) <= {"url", "db", "dir", "scheme", "hosts"},
-            "建站字段不完整或包含多余设置")
+    require(
+        type(item) is dict and set(item) <= {"url", "db", "dir", "scheme", "hosts"},
+        "建站字段不完整或包含多余设置",
+    )
     value = item.get("url")
-    require(isinstance(value, str) and 0 < len(value.strip()) <= 2048
-            and not re.search(r"[\\\x00-\x20]", value.strip()), "网址格式无效")
+    require(
+        isinstance(value, str)
+        and 0 < len(value.strip()) <= 2048
+        and not re.search(r"[\\\x00-\x20]", value.strip()),
+        "网址格式无效",
+    )
     value = value.strip()
     try:
         url = urlsplit(value if "://" in value else "https://" + value)
@@ -64,9 +71,15 @@ def normalize(item):
     except ValueError:
         raise Denied("网址格式无效") from None
     scheme = item.get("scheme", url.scheme)
-    require(url.scheme in ("http", "https") and scheme in ("http", "https")
-            and not port and ":" not in url.netloc and url.username is None and url.hostname,
-            "只接受 HTTP(S) 域名，不含账号或端口")
+    require(
+        url.scheme in ("http", "https")
+        and scheme in ("http", "https")
+        and not port
+        and ":" not in url.netloc
+        and url.username is None
+        and url.hostname,
+        "只接受 HTTP(S) 域名，不含账号或端口",
+    )
     host = ascii_host(url.hostname)
     base = registered(host)
     is_apex = host in (base, "www." + base)
@@ -75,12 +88,22 @@ def normalize(item):
     hosts = item.get("hosts", [base, domain] if is_apex else [domain])
     require(isinstance(hosts, list) and 1 <= len(hosts) <= 32, "绑定域名数量无效")
     hosts = [ascii_host(h) for h in hosts]
-    require(domain in hosts and len(set(hosts)) == len(hosts)
-            and all(registered(h) == base for h in hosts), "请保留规范域名，且绑定不重复的同根域名")
+    require(
+        domain in hosts and len(set(hosts)) == len(hosts) and all(registered(h) == base for h in hosts),
+        "请保留规范域名，且绑定不重复的同根域名",
+    )
     db = identifier(item.get("db", re.sub("[^a-z0-9]", "_", name)[:32]))
     directory = folder(item.get("dir", name))
-    return dict(domain=domain, scheme=scheme, hosts=hosts, proxy_host=domain, db=db,
-                account=db, root="/www/wwwroot/" + directory, dir=directory)
+    return dict(
+        domain=domain,
+        scheme=scheme,
+        hosts=hosts,
+        proxy_host=domain,
+        db=db,
+        account=db,
+        root="/www/wwwroot/" + directory,
+        dir=directory,
+    )
 
 
 def conflicts(rows, inventory):
@@ -89,8 +112,10 @@ def conflicts(rows, inventory):
     seen = {}
     for i, row in enumerate(rows):
         for kind, values, reason in (
-            ("hosts", row["hosts"], "域名已绑定"), ("db", [row["db"]], "库名冲突"),
-            ("accounts", [row["db"]], "账号冲突"), ("roots", [row["root"]], "目录冲突"),
+            ("hosts", row["hosts"], "域名已绑定"),
+            ("db", [row["db"]], "库名冲突"),
+            ("accounts", [row["db"]], "账号冲突"),
+            ("roots", [row["root"]], "目录冲突"),
         ):
             for value in values:
                 key = kind, value.casefold()

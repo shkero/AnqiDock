@@ -1,4 +1,5 @@
 """Private ledger. A separate SQLite lock file survives worker crashes without stale PIDs."""
+
 import csv
 import io
 import json
@@ -28,10 +29,35 @@ CREATE UNIQUE INDEX IF NOT EXISTS verified_effect ON journal(job,revision,site,s
 DROP INDEX IF EXISTS done_once;
 """
 STEPS = {
-    "create_db", "initialize", "proxy", "snapshot", "transfer", "import", "mount",
-    "restart", "verify", "replace", "lock", "enable", "stop", "detach", "refresh",
-    "remove_proxy", "remove_db", "remove_dir", "approve", "start", "recheck",
-    "pair", "revoke", "archive", "pause", "retire", "publish", "repair", "resync",
+    "create_db",
+    "initialize",
+    "proxy",
+    "snapshot",
+    "transfer",
+    "import",
+    "mount",
+    "restart",
+    "verify",
+    "replace",
+    "lock",
+    "enable",
+    "stop",
+    "detach",
+    "refresh",
+    "remove_proxy",
+    "remove_db",
+    "remove_dir",
+    "approve",
+    "start",
+    "recheck",
+    "pair",
+    "revoke",
+    "archive",
+    "pause",
+    "retire",
+    "publish",
+    "repair",
+    "resync",
 }
 
 
@@ -49,8 +75,7 @@ def _open(path, timeout):
     fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         st = os.fstat(fd)
-        require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not path.is_symlink(),
-                "账本路径异常")
+        require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not path.is_symlink(), "账本路径异常")
         if os.name == "posix":
             os.fchmod(fd, 0o600)
     finally:
@@ -115,23 +140,37 @@ class Ledger:
 
     def listing(self, prefix):
         with self.tx(False) as db:
-            return [json.loads(r[0]) for r in db.execute(
-                "SELECT body FROM docs WHERE substr(k,1,?)=? ORDER BY rowid DESC",
-                (len(prefix), prefix))]
+            return [
+                json.loads(r[0])
+                for r in db.execute(
+                    "SELECT body FROM docs WHERE substr(k,1,?)=? ORDER BY rowid DESC", (len(prefix), prefix)
+                )
+            ]
 
     def event(self, job, rev, site, step, phase, evidence):
-        require(step in STEPS and phase in {"intent", "verified", "failed", "blocked"}
-                and re.fullmatch("[a-f0-9]{16,64}", job) and type(site) is int
-                and type(rev) is int, "审计字段无效")
+        require(
+            step in STEPS
+            and phase in {"intent", "verified", "failed", "blocked"}
+            and re.fullmatch("[a-f0-9]{16,64}", job)
+            and type(site) is int
+            and type(rev) is int,
+            "审计字段无效",
+        )
         with self.tx() as db:
-            db.execute("INSERT OR IGNORE INTO journal VALUES(NULL,?,?,?,?,?,?,?)",
-                       (self.now(), job, rev, site, step, phase, digest(evidence)))
+            db.execute(
+                "INSERT OR IGNORE INTO journal VALUES(NULL,?,?,?,?,?,?,?)",
+                (self.now(), job, rev, site, step, phase, digest(evidence)),
+            )
 
     def recorded(self, job, rev, site, step, phase="verified"):
         with self.tx(False) as db:
-            return db.execute(
-                "SELECT 1 FROM journal WHERE job=? AND revision=? AND site=? AND step=? AND phase=?",
-                (job, rev, site, step, phase)).fetchone() is not None
+            return (
+                db.execute(
+                    "SELECT 1 FROM journal WHERE job=? AND revision=? AND site=? AND step=? AND phase=?",
+                    (job, rev, site, step, phase),
+                ).fetchone()
+                is not None
+            )
 
     def perform(self, job, rev, site, step, expected, apply, observe, interrupt=None):
         """Never repeat a verified step. Recover lost acknowledgements via ownership readback."""
@@ -154,8 +193,12 @@ class Ledger:
 
     def events(self, job=None):
         with self.tx(False) as db:
-            return [dict(x) for x in db.execute(
-                "SELECT * FROM journal WHERE (? IS NULL OR job=?) ORDER BY seq", (job, job))]
+            return [
+                dict(x)
+                for x in db.execute(
+                    "SELECT * FROM journal WHERE (? IS NULL OR job=?) ORDER BY seq", (job, job)
+                )
+            ]
 
     def _audit_rows(self, job):
         """Correlate immutable endpoints and assigned IDs. Do not export the job documents."""
@@ -166,17 +209,26 @@ class Ledger:
                 jid = row["job"]
                 if jid not in scopes:
                     doc = self.read(db, "job/" + jid) or self.read(db, "local/" + jid, {})
-                    ids = (doc.get("source", doc.get("host")), doc.get("uid"),
-                           doc.get("target"), doc.get("dest"))
-                    fingerprints = [s if isinstance(s,str) and re.fullmatch("[a-f0-9]{16,64}", s)
-                                    else None for s in ids]
-                    matches = {r["id"]:r for r in doc.get("rows", []) if "source" in r and "id" in r}
+                    ids = (
+                        doc.get("source", doc.get("host")),
+                        doc.get("uid"),
+                        doc.get("target"),
+                        doc.get("dest"),
+                    )
+                    fingerprints = [
+                        s if isinstance(s, str) and re.fullmatch("[a-f0-9]{16,64}", s) else None
+                        for s in ids
+                    ]
+                    matches = {r["id"]: r for r in doc.get("rows", []) if "source" in r and "id" in r}
                     scopes[jid] = fingerprints, matches
                 (src, origin, dst, dest), matches = scopes[jid]
                 match = matches.get(row["site"], {})
                 row.update(source_host=src, source_instance=origin, target_host=dst, target_instance=dest)
-                for field, value in (("source_proxy", match.get("source", {}).get("proxy_id")),
-                                     ("target_site", match.get("new_id")), ("target_proxy", match.get("proxy_id"))):
+                for field, value in (
+                    ("source_proxy", match.get("source", {}).get("proxy_id")),
+                    ("target_site", match.get("new_id")),
+                    ("target_proxy", match.get("proxy_id")),
+                ):
                     row[field] = value if type(value) is int and value > 0 else None
         return rows
 
@@ -186,8 +238,10 @@ class Ledger:
             return canonical(rows)
         require(fmt == "csv", "未知导出格式")
         buf = io.StringIO(newline="")
-        columns = ("seq ts job revision site step phase evidence source_host source_instance "
-                   "target_host target_instance source_proxy target_site target_proxy")
+        columns = (
+            "seq ts job revision site step phase evidence source_host source_instance "
+            "target_host target_instance source_proxy target_site target_proxy"
+        )
         writer = csv.DictWriter(buf, fieldnames=columns.split())
         writer.writeheader()
         writer.writerows(rows)

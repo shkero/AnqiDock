@@ -220,14 +220,21 @@ class TestProbeOfflineTransport(unittest.TestCase):
 
         with self.assertRaises(probe.ProbeRedirectError):
             probe.verify(
-                8001, ["www.example.com"], "www.example.com",
-                self.marker, self.asset_path, self.asset_sha, fetch=app_redirects,
+                8001,
+                ["www.example.com"],
+                "www.example.com",
+                self.marker,
+                self.asset_path,
+                self.asset_sha,
+                fetch=app_redirects,
             )
 
         # 2. Nginx HTTP 301 to external/public source host must fail WITHOUT calling 443
         tls_called = []
 
-        def redirect_to_external(port: int, host: str, path: str, tls: bool) -> tuple[int, dict[str, str], bytes]:
+        def redirect_to_external(
+            port: int, host: str, path: str, tls: bool
+        ) -> tuple[int, dict[str, str], bytes]:
             if tls:
                 tls_called.append((port, host, path))
             if port == 8001:
@@ -236,33 +243,52 @@ class TestProbeOfflineTransport(unittest.TestCase):
 
         with self.assertRaises(probe.ProbeRedirectError):
             probe.verify(
-                8001, ["www.example.com"], "www.example.com",
-                self.marker, self.asset_path, self.asset_sha, fetch=redirect_to_external,
+                8001,
+                ["www.example.com"],
+                "www.example.com",
+                self.marker,
+                self.asset_path,
+                self.asset_sha,
+                fetch=redirect_to_external,
             )
         self.assertEqual(tls_called, [])
 
         # 3. Nginx HTTP 301 to plain HTTP (non-HTTPS) must fail
-        def redirect_http_to_http(port: int, host: str, path: str, tls: bool) -> tuple[int, dict[str, str], bytes]:
+        def redirect_http_to_http(
+            port: int, host: str, path: str, tls: bool
+        ) -> tuple[int, dict[str, str], bytes]:
             if port == 8001:
                 return (200, {}, self.page_bytes if path == "/" else self.asset_bytes)
             return (302, {"Location": "http://www.example.com/"}, b"")
 
         with self.assertRaises(probe.ProbeRedirectError):
             probe.verify(
-                8001, ["www.example.com"], "www.example.com",
-                self.marker, self.asset_path, self.asset_sha, fetch=redirect_http_to_http,
+                8001,
+                ["www.example.com"],
+                "www.example.com",
+                self.marker,
+                self.asset_path,
+                self.asset_sha,
+                fetch=redirect_http_to_http,
             )
 
         # 4. Redirect to different path must fail
-        def redirect_wrong_path(port: int, host: str, path: str, tls: bool) -> tuple[int, dict[str, str], bytes]:
+        def redirect_wrong_path(
+            port: int, host: str, path: str, tls: bool
+        ) -> tuple[int, dict[str, str], bytes]:
             if port == 8001:
                 return (200, {}, self.page_bytes if path == "/" else self.asset_bytes)
             return (301, {"Location": "https://www.example.com/login"}, b"")
 
         with self.assertRaises(probe.ProbeRedirectError):
             probe.verify(
-                8001, ["www.example.com"], "www.example.com",
-                self.marker, self.asset_path, self.asset_sha, fetch=redirect_wrong_path,
+                8001,
+                ["www.example.com"],
+                "www.example.com",
+                self.marker,
+                self.asset_path,
+                self.asset_sha,
+                fetch=redirect_wrong_path,
             )
 
         # 5. HTTPS redirect chain (301 -> 301) must fail
@@ -273,8 +299,13 @@ class TestProbeOfflineTransport(unittest.TestCase):
 
         with self.assertRaises(probe.ProbeRedirectError):
             probe.verify(
-                8001, ["www.example.com"], "www.example.com",
-                self.marker, self.asset_path, self.asset_sha, fetch=redirect_chain,
+                8001,
+                ["www.example.com"],
+                "www.example.com",
+                self.marker,
+                self.asset_path,
+                self.asset_sha,
+                fetch=redirect_chain,
             )
 
         # 6. HTTP -> HTTPS redirect where pinned 127.0.0.1:443 fails TLS/connection must fail
@@ -287,8 +318,13 @@ class TestProbeOfflineTransport(unittest.TestCase):
 
         with self.assertRaises(probe.ProbeTransportError) as ctx:
             probe.verify(
-                8001, ["www.example.com"], "www.example.com",
-                self.marker, self.asset_path, self.asset_sha, fetch=https_broken,
+                8001,
+                ["www.example.com"],
+                "www.example.com",
+                self.marker,
+                self.asset_path,
+                self.asset_sha,
+                fetch=https_broken,
             )
         self.assertIsInstance(ctx.exception, ValueError)
 
@@ -333,6 +369,7 @@ class TestProbeOfflineTransport(unittest.TestCase):
                         (b"<html>" + nb_marker + b"</html>") if path == "/" else nb_asset,
                     )
                 return (404, {}, b"unknown host")
+
             return fake_fetch
 
         target = {
@@ -382,7 +419,9 @@ class TestProbeOfflineTransport(unittest.TestCase):
             probe.verify(8001, ["a.com"], "a.com", b"m", "/a.js", "not-a-sha", fetch=noop_fetch)
 
         # Concurrent multi-site verification safety
-        def multi_site_fetch(port: int, host: str, path: str, tls: bool) -> tuple[int, dict[str, str], bytes]:
+        def multi_site_fetch(
+            port: int, host: str, path: str, tls: bool
+        ) -> tuple[int, dict[str, str], bytes]:
             if path == "/":
                 return (200, {}, f"page-for-{host}".encode("utf-8"))
             return (200, {}, f"asset-for-{host}".encode("utf-8"))

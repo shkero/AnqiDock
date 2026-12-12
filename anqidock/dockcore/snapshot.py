@@ -115,9 +115,7 @@ _DDL_STATEMENT_RE = re.compile(
 _CROSS_SCHEMA_REF_RE = re.compile(
     r"(?:`([A-Za-z0-9_$]{1,64})`|([A-Za-z0-9_$]{1,64}))\s*\.\s*(?:`[A-Za-z0-9_$]{1,64}`|[A-Za-z0-9_$]{1,64})"
 )
-_CROSS_SCHEMA_IGNORED_PREFIXES = frozenset(
-    {"new", "old", "information_schema", "performance_schema"}
-)
+_CROSS_SCHEMA_IGNORED_PREFIXES = frozenset({"new", "old", "information_schema", "performance_schema"})
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 
 
@@ -450,9 +448,7 @@ def _validate_positive_int(value: Any, name: str) -> int:
 
 def _validate_mysql_identifier(ident: Any, kind: str = "identifier") -> str:
     if not isinstance(ident, str) or not _MYSQL_IDENT_RE.fullmatch(ident):
-        raise SnapshotPreflightError(
-            f"Invalid MySQL {kind}; must match ^[A-Za-z0-9_$]{{1,64}}$"
-        )
+        raise SnapshotPreflightError(f"Invalid MySQL {kind}; must match ^[A-Za-z0-9_$]{{1,64}}$")
     return ident
 
 
@@ -508,7 +504,7 @@ def _validate_rel_asset_path(rel_path: Any, expected_prefix: str = "public/") ->
 
 def _domain_slug(domain: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", domain.encode("idna").decode("ascii").lower()).strip("_")
-    return (slug[:32] or "site")
+    return slug[:32] or "site"
 
 
 def _validate_path(
@@ -625,9 +621,7 @@ def _atomic_publish_new_file(temp_path: Path, target_path: Path) -> None:
     try:
         os.link(temp_path, target_path)
     except FileExistsError as exc:
-        raise SnapshotExistsError(
-            "Target database already exists and will not be overwritten"
-        ) from exc
+        raise SnapshotExistsError("Target database already exists and will not be overwritten") from exc
     except OSError as exc:
         # Fallback only if hard links are unsupported on the filesystem.
         unsupported = {errno.EXDEV, errno.EPERM, errno.EACCES, getattr(errno, "ENOTSUP", -1)}
@@ -642,9 +636,7 @@ def _atomic_publish_new_file(temp_path: Path, target_path: Path) -> None:
                 ) from rename_exc
             _chmod_private(target_path)
             return
-        raise SnapshotPathError(
-            "Filesystem does not support atomic non-overwriting publish"
-        ) from exc
+        raise SnapshotPathError("Filesystem does not support atomic non-overwriting publish") from exc
     try:
         os.unlink(temp_path)
     except OSError:
@@ -751,9 +743,7 @@ def _iter_bounded_ndjson_lines(
             break
         total_bytes += len(chunk)
         if total_bytes > max_bytes:
-            raise SnapshotLimitError(
-                f"Snapshot payload exceeds max_bytes limit ({max_bytes} bytes)"
-            )
+            raise SnapshotLimitError(f"Snapshot payload exceeds max_bytes limit ({max_bytes} bytes)")
         if total_bytes == len(chunk) and chunk.startswith(_SQLITE_MAGIC):
             raise SnapshotFormatError(
                 "Raw SQLite database binary cannot be opened as a logical snapshot payload"
@@ -833,89 +823,59 @@ def _verify_simulator_sqlite_schema(conn: sqlite3.Connection) -> None:
             # (already filtered above). Reject unexpected manual indexes to enforce strict schema.
             raise SnapshotSchemaError(f"Unexpected index object in site database: {obj_name}")
         elif obj_type in ("view", "trigger"):
-            raise SnapshotSchemaError(
-                f"Disallowed SQLite {obj_type} detected in site database: {obj_name}"
-            )
+            raise SnapshotSchemaError(f"Disallowed SQLite {obj_type} detected in site database: {obj_name}")
         else:
             raise SnapshotSchemaError(f"Unexpected SQLite object type: {obj_type}")
 
     if tuple(sorted(tables)) != _SIMULATOR_TABLE_NAMES:
-        raise SnapshotSchemaError(
-            "Site database table set does not match canonical schema"
-        )
+        raise SnapshotSchemaError("Site database table set does not match canonical schema")
 
     for table_name in _SIMULATOR_TABLE_NAMES:
         spec = SIMULATOR_SCHEMA[table_name]
         # Table name is strictly from frozen _SIMULATOR_TABLE_NAMES.
         info_rows = conn.execute(f'PRAGMA table_info("{table_name}")').fetchall()
         if len(info_rows) != len(spec.columns):
-            raise SnapshotSchemaError(
-                f"Column count mismatch on table '{table_name}'"
-            )
+            raise SnapshotSchemaError(f"Column count mismatch on table '{table_name}'")
         for info_row, col in zip(info_rows, spec.columns):
             # PRAGMA table_info returns: cid, name, type, notnull, dflt_value, pk
             _, col_name, col_type, notnull, _, pk = info_row
             if col_name != col.name:
-                raise SnapshotSchemaError(
-                    f"Unexpected column '{col_name}' on table '{table_name}'"
-                )
+                raise SnapshotSchemaError(f"Unexpected column '{col_name}' on table '{table_name}'")
             if str(col_type).upper() != col.col_type:
-                raise SnapshotSchemaError(
-                    f"Unexpected type for column '{table_name}.{col_name}'"
-                )
+                raise SnapshotSchemaError(f"Unexpected type for column '{table_name}.{col_name}'")
             expected_notnull = 1 if col.not_null else 0
             # SQLite INTEGER PRIMARY KEY implies NOT NULL even if column metadata reports 0/1;
             # our DDL always declares NOT NULL so require exact match.
             if int(notnull) != expected_notnull:
-                raise SnapshotSchemaError(
-                    f"Unexpected NOT NULL constraint on '{table_name}.{col_name}'"
-                )
+                raise SnapshotSchemaError(f"Unexpected NOT NULL constraint on '{table_name}.{col_name}'")
             if bool(pk) != col.primary_key:
-                raise SnapshotSchemaError(
-                    f"Unexpected primary key definition on '{table_name}.{col_name}'"
-                )
+                raise SnapshotSchemaError(f"Unexpected primary key definition on '{table_name}.{col_name}'")
 
 
 def _validate_simulator_cell(table_name: str, col: ColumnSpec, value: Any) -> Any:
     if value is None:
         if col.not_null:
-            raise SnapshotSchemaError(
-                f"NULL value rejected for NOT NULL column '{table_name}.{col.name}'"
-            )
+            raise SnapshotSchemaError(f"NULL value rejected for NOT NULL column '{table_name}.{col.name}'")
         return None
 
     if col.col_type == "INTEGER":
         if not _is_strict_int(value):
-            raise SnapshotSchemaError(
-                f"Expected integer for column '{table_name}.{col.name}'"
-            )
+            raise SnapshotSchemaError(f"Expected integer for column '{table_name}.{col.name}'")
         if value < -(2**62) or value > (2**62):
-            raise SnapshotLimitError(
-                f"Integer out of safe range for column '{table_name}.{col.name}'"
-            )
+            raise SnapshotLimitError(f"Integer out of safe range for column '{table_name}.{col.name}'")
         if col.name in ("size_bytes", "max_upload_mb", "updated_seq", "revision") and value < 0:
-            raise SnapshotLimitError(
-                f"Negative value rejected for '{table_name}.{col.name}'"
-            )
+            raise SnapshotLimitError(f"Negative value rejected for '{table_name}.{col.name}'")
         if col.name in ("is_secret", "is_external", "is_active", "status") and value not in (0, 1):
-            raise SnapshotSchemaError(
-                f"Invalid flag value for '{table_name}.{col.name}'"
-            )
+            raise SnapshotSchemaError(f"Invalid flag value for '{table_name}.{col.name}'")
         return value
 
     if col.col_type == "TEXT":
         if not isinstance(value, str):
-            raise SnapshotSchemaError(
-                f"Expected text string for column '{table_name}.{col.name}'"
-            )
+            raise SnapshotSchemaError(f"Expected text string for column '{table_name}.{col.name}'")
         if "\x00" in value:
-            raise SnapshotSchemaError(
-                f"NUL byte rejected in column '{table_name}.{col.name}'"
-            )
+            raise SnapshotSchemaError(f"NUL byte rejected in column '{table_name}.{col.name}'")
         if len(value) > MAX_TEXT_VALUE_CHARS:
-            raise SnapshotLimitError(
-                f"Text value exceeds limit in column '{table_name}.{col.name}'"
-            )
+            raise SnapshotLimitError(f"Text value exceeds limit in column '{table_name}.{col.name}'")
         if table_name == "attachments" and col.name == "rel_path":
             _validate_rel_asset_path(value, expected_prefix="public/")
         if table_name == "storage_config" and col.name == "root_subdir":
@@ -953,18 +913,14 @@ def _validate_simulator_invariants(conn: sqlite3.Connection) -> dict[str, Any]:
                 for row in batch:
                     row_list = list(row)
                     if len(row_list) != len(spec.columns):
-                        raise SnapshotSchemaError(
-                            f"Row width mismatch on table '{table_name}'"
-                        )
+                        raise SnapshotSchemaError(f"Row width mismatch on table '{table_name}'")
                     for col, val in zip(spec.columns, row_list):
                         _validate_simulator_cell(table_name, col, val)
                     # Canonical digest covers EVERY table and EVERY column (including admins & secrets).
                     hasher.update(_canonical_json_line({"t": table_name, "v": row_list}))
                     row_count += 1
                     if row_count > spec.max_rows:
-                        raise SnapshotLimitError(
-                            f"Row count limit exceeded on table '{table_name}'"
-                        )
+                        raise SnapshotLimitError(f"Row count limit exceeded on table '{table_name}'")
                     if table_name == "site_settings":
                         key, val, is_secret, _ = row_list
                         if is_secret == 0:
@@ -1011,8 +967,9 @@ def _validate_simulator_invariants(conn: sqlite3.Connection) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def seed(db: Path, domain: str, template: str, marker: str, *, blank=False,
-         scheme="https", password=None) -> dict[str, Any]:
+def seed(
+    db: Path, domain: str, template: str, marker: str, *, blank=False, scheme="https", password=None
+) -> dict[str, Any]:
     """Initialize a fresh private SQLite site database for simulator testing."""
     target_path = _validate_path(
         db,
@@ -1035,9 +992,7 @@ def seed(db: Path, domain: str, template: str, marker: str, *, blank=False,
     hero_digest = hashlib.sha256(
         f"{norm_domain}|{norm_template}|{norm_marker}|hero".encode("utf-8")
     ).hexdigest()
-    logo_digest = hashlib.sha256(
-        f"{norm_domain}|{norm_template}|logo".encode("utf-8")
-    ).hexdigest()
+    logo_digest = hashlib.sha256(f"{norm_domain}|{norm_template}|logo".encode("utf-8")).hexdigest()
 
     fd, temp_name = tempfile.mkstemp(
         prefix=".anqidock-seed-",
@@ -1109,7 +1064,9 @@ def seed(db: Path, domain: str, template: str, marker: str, *, blank=False,
         )
         conn.executemany(
             _INSERT_TABLE_SQL["articles"],
-            [] if blank else [
+            []
+            if blank
+            else [
                 (
                     1,
                     "home",
@@ -1132,7 +1089,9 @@ def seed(db: Path, domain: str, template: str, marker: str, *, blank=False,
         )
         conn.executemany(
             _INSERT_TABLE_SQL["attachments"],
-            [] if blank else [
+            []
+            if blank
+            else [
                 (
                     1,
                     f"public/uploads/{slug}/hero.png",
@@ -1218,8 +1177,7 @@ def set_marker(db: Path, marker: str) -> dict[str, Any]:
 
         settings_rows = dict(
             conn.execute(
-                'SELECT "setting_key", "setting_value" FROM "site_settings" '
-                'WHERE "setting_key" IN (?, ?)',
+                'SELECT "setting_key", "setting_value" FROM "site_settings" WHERE "setting_key" IN (?, ?)',
                 ("domain", "template"),
             ).fetchall()
         )
@@ -1247,22 +1205,16 @@ def set_marker(db: Path, marker: str) -> dict[str, Any]:
             ),
         )
         conn.execute(
-            'UPDATE "articles" '
-            'SET "body" = ?, "marker" = ?, "revision" = "revision" + 1 '
-            'WHERE "slug" != ?',
+            'UPDATE "articles" SET "body" = ?, "marker" = ?, "revision" = "revision" + 1 WHERE "slug" != ?',
             (
                 f"Site profile for {domain}; verified business marker={norm_marker}.",
                 norm_marker,
                 "home",
             ),
         )
-        hero_digest = hashlib.sha256(
-            f"{domain}|{template}|{norm_marker}|hero".encode("utf-8")
-        ).hexdigest()
+        hero_digest = hashlib.sha256(f"{domain}|{template}|{norm_marker}|hero".encode("utf-8")).hexdigest()
         conn.execute(
-            'UPDATE "attachments" '
-            'SET "size_bytes" = ?, "sha256" = ? '
-            'WHERE "filename" = ?',
+            'UPDATE "attachments" SET "size_bytes" = ?, "sha256" = ? WHERE "filename" = ?',
             (4096 + (len(norm_marker) * 16), hero_digest, "hero.png"),
         )
 
@@ -1584,9 +1536,7 @@ def _stream_validate_and_load_simulator(
             if record["format"] != SNAPSHOT_FORMAT:
                 raise SnapshotFormatError("Unsupported snapshot format")
             if record["engine"] != ENGINE_SQLITE_SIMULATOR:
-                raise SnapshotFormatError(
-                    "Snapshot engine is not compatible with SQLite simulator restore"
-                )
+                raise SnapshotFormatError("Snapshot engine is not compatible with SQLite simulator restore")
             if record["schema_version"] != SIMULATOR_SCHEMA_VERSION or not _is_strict_int(
                 record["schema_version"]
             ):
@@ -1619,9 +1569,7 @@ def _stream_validate_and_load_simulator(
                 table_name = record["name"]
                 expected_name = expected_tables[next_table_index]
                 if table_name != expected_name:
-                    raise SnapshotSchemaError(
-                        f"Unexpected or out-of-order table '{table_name}'"
-                    )
+                    raise SnapshotSchemaError(f"Unexpected or out-of-order table '{table_name}'")
                 spec = SIMULATOR_SCHEMA[expected_name]
                 expected_cols = [col.to_snapshot_dict() for col in spec.columns]
                 if record["columns"] != expected_cols:
@@ -1662,9 +1610,7 @@ def _stream_validate_and_load_simulator(
                     raise SnapshotLimitError("Footer payload_bytes does not match actual bytes")
                 if declared_bytes > max_bytes:
                     raise SnapshotLimitError("Footer payload_bytes exceeds max_bytes limit")
-                if not isinstance(declared_sha, str) or not re.fullmatch(
-                    r"[0-9a-f]{64}", declared_sha
-                ):
+                if not isinstance(declared_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", declared_sha):
                     raise SnapshotFormatError("Footer sha256 is malformed")
                 if not hmac.compare_digest(declared_sha, hasher.hexdigest()):
                     raise SnapshotFormatError("Snapshot SHA-256 integrity verification failed")
@@ -1683,9 +1629,7 @@ def _stream_validate_and_load_simulator(
                     raise SnapshotSchemaError("Row table name does not match active table")
                 values = record["values"]
                 if not isinstance(values, list) or len(values) != len(current_spec.columns):
-                    raise SnapshotSchemaError(
-                        f"Row column count mismatch for table '{current_table}'"
-                    )
+                    raise SnapshotSchemaError(f"Row column count mismatch for table '{current_table}'")
                 validated_values = [
                     _validate_simulator_cell(current_table, col, val)
                     for col, val in zip(current_spec.columns, values)
@@ -1693,13 +1637,9 @@ def _stream_validate_and_load_simulator(
                 current_table_rows += 1
                 total_rows += 1
                 if current_table_rows > current_spec.max_rows:
-                    raise SnapshotLimitError(
-                        f"Row limit exceeded for table '{current_table}'"
-                    )
+                    raise SnapshotLimitError(f"Row limit exceeded for table '{current_table}'")
                 if total_rows > max_rows:
-                    raise SnapshotLimitError(
-                        f"Total row count exceeds max_rows limit ({max_rows})"
-                    )
+                    raise SnapshotLimitError(f"Total row count exceeds max_rows limit ({max_rows})")
                 if conn is not None:
                     try:
                         conn.execute(_INSERT_TABLE_SQL[current_table], validated_values)
@@ -1718,9 +1658,7 @@ def _stream_validate_and_load_simulator(
                     raise SnapshotSchemaError("table_end name does not match active table")
                 declared_table_rows = record["row_count"]
                 if not _is_strict_int(declared_table_rows) or declared_table_rows != current_table_rows:
-                    raise SnapshotLimitError(
-                        f"table_end row_count mismatch on table '{current_table}'"
-                    )
+                    raise SnapshotLimitError(f"table_end row_count mismatch on table '{current_table}'")
                 if declared_table_rows > current_spec.max_rows:
                     raise SnapshotLimitError(
                         f"table_end row_count exceeds table limit on '{current_table}'"
@@ -1848,15 +1786,11 @@ def validate_snapshot_file(
                 if rec_type == "footer":
                     if next_table_index != len(expected_tables):
                         raise SnapshotSchemaError("Snapshot missing declared tables")
-                    if (
-                        not _is_strict_int(record.get("table_count"))
-                        or record["table_count"] != len(expected_tables)
+                    if not _is_strict_int(record.get("table_count")) or record["table_count"] != len(
+                        expected_tables
                     ):
                         raise SnapshotLimitError("Footer table_count mismatch")
-                    if (
-                        not _is_strict_int(record.get("total_rows"))
-                        or record["total_rows"] != total_rows
-                    ):
+                    if not _is_strict_int(record.get("total_rows")) or record["total_rows"] != total_rows:
                         raise SnapshotLimitError("Footer total_rows mismatch")
                     if (
                         not _is_strict_int(record.get("payload_bytes"))
@@ -1968,9 +1902,7 @@ _MYSQL_EVENTS_SQL_FMT = (
     "ORDER BY EVENT_NAME ASC"
 )
 _MYSQL_PROCESSLIST_SQL = (
-    "SELECT ID, DB, COMMAND, STATE, INFO "
-    "FROM information_schema.PROCESSLIST "
-    "WHERE ID <> CONNECTION_ID()"
+    "SELECT ID, DB, COMMAND, STATE, INFO FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID()"
 )
 
 
@@ -2177,9 +2109,7 @@ def preflight_mysql_database(
     try:
         # 1. Tables & columns
         try:
-            tables, non_tx_tables, tbl_findings = _query_mysql_tables_and_columns(
-                cursor, db_name, ph
-            )
+            tables, non_tx_tables, tbl_findings = _query_mysql_tables_and_columns(cursor, db_name, ph)
             findings.extend(tbl_findings)
         except Exception as exc:
             findings.append(
@@ -2213,9 +2143,7 @@ def preflight_mysql_database(
                         severity="blocker",
                         object_type="trigger",
                         object_name=str(trig_name),
-                        message=(
-                            f"Trigger '{trig_name}' on table '{obj_table}' blocks automatic snapshot"
-                        ),
+                        message=(f"Trigger '{trig_name}' on table '{obj_table}' blocks automatic snapshot"),
                     )
                 )
         except Exception as exc:
@@ -2280,9 +2208,7 @@ def preflight_mysql_database(
                         severity="blocker",
                         object_type="event",
                         object_name=str(ev_name),
-                        message=(
-                            f"Scheduled event '{ev_name}' ({status}) blocks snapshot until isolated"
-                        ),
+                        message=(f"Scheduled event '{ev_name}' ({status}) blocks snapshot until isolated"),
                     )
                 )
         except Exception as exc:
@@ -2306,7 +2232,7 @@ def preflight_mysql_database(
                 state_lower = state_str.lower()
                 ddl_match = _DDL_STATEMENT_RE.search(info_str)
                 is_mdl_wait = "metadata lock" in state_lower
-                same_db = (proc_db is not None and str(proc_db).lower() == db_name.lower())
+                same_db = proc_db is not None and str(proc_db).lower() == db_name.lower()
                 mentions_db = bool(
                     re.search(
                         rf"(?:`{re.escape(db_name)}`|\b{re.escape(db_name)}\b)\s*\.",
@@ -2414,9 +2340,7 @@ def export_mysql_snapshot(
 
     if report.blocked:
         codes = ", ".join(sorted({b.code for b in report.blockers})) or "PREFLIGHT_BLOCKED"
-        raise SnapshotPreflightError(
-            f"MySQL snapshot export blocked by preflight ({codes})"
-        )
+        raise SnapshotPreflightError(f"MySQL snapshot export blocked by preflight ({codes})")
 
     # Re-validate every table & column identifier before constructing any SELECT query.
     for tbl in report.tables:
@@ -2455,18 +2379,14 @@ def export_mysql_snapshot(
 
         # Re-check table & column metadata inside the snapshot transaction to catch DDL drift.
         try:
-            live_tables, live_non_tx, live_findings = _query_mysql_tables_and_columns(
-                cursor, db_name, ph
-            )
+            live_tables, live_non_tx, live_findings = _query_mysql_tables_and_columns(cursor, db_name, ph)
         except Exception as exc:
             raise SnapshotExportError(
                 f"Failed to verify schema inside snapshot transaction ({type(exc).__name__})"
             ) from exc
 
         if live_non_tx or any(f.severity == "blocker" for f in live_findings):
-            raise SnapshotDDLRiskError(
-                "Schema risk detected inside snapshot transaction; export aborted"
-            )
+            raise SnapshotDDLRiskError("Schema risk detected inside snapshot transaction; export aborted")
         if _table_schema_fingerprint(live_tables) != _table_schema_fingerprint(report.tables):
             raise SnapshotDDLRiskError(
                 "Concurrent DDL schema drift detected between preflight and snapshot transaction"
@@ -2482,9 +2402,7 @@ def export_mysql_snapshot(
             if len(raw) > MAX_LINE_BYTES:
                 raise SnapshotLimitError("Exported snapshot record exceeds line byte limit")
             if payload_bytes + len(raw) > byte_limit:
-                raise SnapshotLimitError(
-                    f"Exported snapshot exceeds max_bytes limit ({byte_limit} bytes)"
-                )
+                raise SnapshotLimitError(f"Exported snapshot exceeds max_bytes limit ({byte_limit} bytes)")
             hasher.update(raw)
             out_file.write(raw)
             payload_bytes += len(raw)
@@ -2515,11 +2433,7 @@ def export_mysql_snapshot(
             # Identifiers are strictly validated against ^[A-Za-z0-9_$]{1,64}$ above.
             col_list_sql = ", ".join(f"`{col.name}`" for col in tbl.columns)
             pk_cols = [col.name for col in tbl.columns if col.primary_key]
-            order_clause = (
-                " ORDER BY " + ", ".join(f"`{pk}` ASC" for pk in pk_cols)
-                if pk_cols
-                else ""
-            )
+            order_clause = " ORDER BY " + ", ".join(f"`{pk}` ASC" for pk in pk_cols) if pk_cols else ""
             select_sql = f"SELECT {col_list_sql} FROM `{db_name}`.`{tbl.name}`{order_clause}"
 
             try:
@@ -2551,9 +2465,7 @@ def export_mysql_snapshot(
                     table_rows += 1
                     total_rows += 1
                     if total_rows > row_limit:
-                        raise SnapshotLimitError(
-                            f"Exported row count exceeds max_rows limit ({row_limit})"
-                        )
+                        raise SnapshotLimitError(f"Exported row count exceeds max_rows limit ({row_limit})")
 
             _write_payload_record(
                 {

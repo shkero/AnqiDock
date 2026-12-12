@@ -1,4 +1,5 @@
 """Only fixed, operator-readable messages may cross the RPC boundary."""
+
 import hashlib
 import json
 import re
@@ -22,16 +23,23 @@ def digest(value):
 
 
 def identifier(value):
-    require(isinstance(value, str) and re.fullmatch(r"[a-z0-9_]{1,32}", value)
-            and value not in {"root", "mysql", "sys", "information_schema", "performance_schema"},
-            "库名须为 1–32 位小写字母、数字或下划线，且不能使用保留名称")
+    require(
+        isinstance(value, str)
+        and re.fullmatch(r"[a-z0-9_]{1,32}", value)
+        and value not in {"root", "mysql", "sys", "information_schema", "performance_schema"},
+        "库名须为 1–32 位小写字母、数字或下划线，且不能使用保留名称",
+    )
     return value
 
 
 def folder(value):
-    require(isinstance(value, str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,164}", value)
-            and ".." not in value and not value.endswith("."),
-            "目录必须是 /www/wwwroot 下独立的单层目录")
+    require(
+        isinstance(value, str)
+        and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,164}", value)
+        and ".." not in value
+        and not value.endswith("."),
+        "目录必须是 /www/wwwroot 下独立的单层目录",
+    )
     return value
 
 

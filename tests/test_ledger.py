@@ -16,7 +16,7 @@ class SecurityTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.now = 100
-        self.store = Ledger(Path(temp.name)/"state", lambda: self.now)
+        self.store = Ledger(Path(temp.name) / "state", lambda: self.now)
         self.gate = Gate(self.store, "target")
         self.job = secrets.token_hex(12)
 
@@ -33,6 +33,7 @@ class SecurityTests(unittest.TestCase):
                 return gate.consume(code, self.job, "source", "anqi", [2], 4096)
             except Denied:
                 return None
+
         with ThreadPoolExecutor(max_workers=6) as pool:
             self.assertEqual(sum(bool(x) for x in pool.map(consume, range(12))), 1)
         self.assertFalse(gate.windows())
@@ -82,8 +83,10 @@ class SecurityTests(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
         effects = []
+
         def crash(step):
             raise ConnectionError("lost")
+
         args = (self.job, 1, 2, "proxy", 1, lambda: effects.append(True), lambda: len(effects))
         with self.assertRaises(ConnectionError):
             store.perform(*args, interrupt=crash)

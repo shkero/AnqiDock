@@ -17,17 +17,29 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(normalize("a.b.ck")["domain"], "www.a.b.ck")
 
     def test_batch(self):
-        rows = preview(["example.com", "WWW.example.com", "b.cn", "c.cn",
-                        "a" * 33 + ".com", "a" * 34 + ".cn"],
-                       {"accounts": {"b_cn"}, "roots": {"/www/wwwroot/c.cn"}})
+        rows = preview(
+            ["example.com", "WWW.example.com", "b.cn", "c.cn", "a" * 33 + ".com", "a" * 34 + ".cn"],
+            {"accounts": {"b_cn"}, "roots": {"/www/wwwroot/c.cn"}},
+        )
         self.assertTrue(all(x["errors"] for x in rows))
         self.assertIn("库名冲突", rows[-1]["errors"])
         self.assertEqual(normalize({"url": "a.cn", "hosts": ["www.a.cn"], "db": "site"})["db"], "site")
 
     def test_invalid(self):
-        for item in ["com.cn", "*.cn", "a.bogus-tld", "127.0.0.1", "example.com:80",
-                     "https://u:p@a.cn", "ftp://x.cn", "a.b.ck..", "a.b\\c.com",
-                     {"url": "example.com", "dir": ".."}, {"url": "a.cn", "db": "root"},
-                     {"url": "a.cn", "hosts": ["a.cn"]}, {"url": "a.cn", "sql": "x"}]:
+        for item in [
+            "com.cn",
+            "*.cn",
+            "a.bogus-tld",
+            "127.0.0.1",
+            "example.com:80",
+            "https://u:p@a.cn",
+            "ftp://x.cn",
+            "a.b.ck..",
+            "a.b\\c.com",
+            {"url": "example.com", "dir": ".."},
+            {"url": "a.cn", "db": "root"},
+            {"url": "a.cn", "hosts": ["a.cn"]},
+            {"url": "a.cn", "sql": "x"},
+        ]:
             with self.subTest(item=item), self.assertRaises(Denied):
                 normalize(item)

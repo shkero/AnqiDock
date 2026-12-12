@@ -231,7 +231,9 @@ def loopback_fetch(
     else:
         conn = http.client.HTTPConnection(_LOOPBACK_IP, port=valid_port, timeout=timeout)
 
-    entry = f"{'https' if use_tls else 'http'}://{_LOOPBACK_IP}:{valid_port} (Host: {valid_host}) {valid_path}"
+    entry = (
+        f"{'https' if use_tls else 'http'}://{_LOOPBACK_IP}:{valid_port} (Host: {valid_host}) {valid_path}"
+    )
     try:
         conn.putrequest("GET", valid_path, skip_host=True, skip_accept_encoding=True)
         conn.putheader("Host", valid_host)
@@ -742,8 +744,7 @@ def verify(
                 )
 
                 https_entry = (
-                    f"nginx_https:https://{_LOOPBACK_IP}:{https_port} "
-                    f"(SNI/Host: {sni_host}) {path}"
+                    f"nginx_https:https://{_LOOPBACK_IP}:{https_port} (SNI/Host: {sni_host}) {path}"
                 )
                 tls_status, tls_headers, tls_body = _call_fetch(
                     transport,
@@ -813,10 +814,7 @@ def verify(
             ):
                 if path in host_https_checked_paths:
                     continue
-                https_entry = (
-                    f"nginx_https:https://{_LOOPBACK_IP}:{https_port} "
-                    f"(SNI/Host: {host}) {path}"
-                )
+                https_entry = f"nginx_https:https://{_LOOPBACK_IP}:{https_port} (SNI/Host: {host}) {path}"
                 tls_status, tls_headers, tls_body = _call_fetch(
                     transport,
                     layer="nginx_https",

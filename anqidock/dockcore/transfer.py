@@ -167,7 +167,7 @@ def _stage_lock(stage_dir: Path) -> Iterator[None]:
         if stage_dir.resolve() != stage_dir.absolute() or lock_file_path.is_symlink():
             raise TransferSecurityError("unsafe staging directory or lock")
         stage_dir.mkdir(parents=True, exist_ok=True)
-        if (stage_dir/"chunks").is_symlink():
+        if (stage_dir / "chunks").is_symlink():
             raise TransferSecurityError("staging chunks must be private")
         _safe_chmod(stage_dir, 0o700)
         fd = os.open(
@@ -367,8 +367,11 @@ def _validate_site_root(root: _PathLike) -> tuple[Path, str]:
     if _is_filesystem_root(root_path):
         raise TransferSecurityError(f"refusing to operate on filesystem root: {root_path}")
     real_root = os.path.realpath(str(root_path))
-    if (Path(real_root) != root_path.absolute() or os.path.ismount(real_root)
-            or Path(real_root) == Path("/www/wwwroot")):
+    if (
+        Path(real_root) != root_path.absolute()
+        or os.path.ismount(real_root)
+        or Path(real_root) == Path("/www/wwwroot")
+    ):
         raise TransferSecurityError("site must have a dedicated local directory")
     if _is_filesystem_root(Path(real_root)):
         raise TransferSecurityError(f"refusing to operate on filesystem root: {real_root}")
@@ -703,9 +706,7 @@ def pack(root: _PathLike, archive: _PathLike) -> dict[str, Any]:
                                 read_size += len(chunk)
 
                             if read_size != st_fd.st_size:
-                                raise TransferIntegrityError(
-                                    f"file changed during pack: {rel_posix}"
-                                )
+                                raise TransferIntegrityError(f"file changed during pack: {rel_posix}")
                             actual_sha = h.hexdigest()
                             if not hmac.compare_digest(actual_sha, expected_sha):
                                 raise TransferIntegrityError(
@@ -849,9 +850,7 @@ def unpack(
         raise TransferSecurityError("destination has a link or traversal component")
 
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    staging_dir = Path(
-        tempfile.mkdtemp(prefix=f".{dest_path.name}.unpack-", dir=str(dest_path.parent))
-    )
+    staging_dir = Path(tempfile.mkdtemp(prefix=f".{dest_path.name}.unpack-", dir=str(dest_path.parent)))
     _safe_chmod(staging_dir, 0o700)
     staging_real = os.path.realpath(str(staging_dir))
 
@@ -870,9 +869,7 @@ def unpack(
             for member in tf:
                 member_count += 1
                 if member_count > limit_files:
-                    raise TransferQuotaError(
-                        f"archive entry count exceeds limit {limit_files}"
-                    )
+                    raise TransferQuotaError(f"archive entry count exceeds limit {limit_files}")
 
                 if member.issym():
                     raise TransferSecurityError(f"archive contains symlink: {member.name!r}")
@@ -890,12 +887,23 @@ def unpack(
                     continue
 
                 parts = rel_posix.split("/")
-                if (any(":" in p or p.endswith((".", " ")) or any(ord(c) < 32 for c in p)
-                        or p.lower() in EXCLUDED_DIR_NAMES for p in parts)
-                        or _is_excluded_filename(parts[-1])
-                        or (parts[0] not in ALLOWED_TOP_DIRS and
-                            (len(parts) != 1 or member.isdir() or not _is_allowed_root_static_file(parts[0])))
-                        or (len(parts) == 1 and parts[0] in ALLOWED_TOP_DIRS and member.isfile())):
+                if (
+                    any(
+                        ":" in p
+                        or p.endswith((".", " "))
+                        or any(ord(c) < 32 for c in p)
+                        or p.lower() in EXCLUDED_DIR_NAMES
+                        for p in parts
+                    )
+                    or _is_excluded_filename(parts[-1])
+                    or (
+                        parts[0] not in ALLOWED_TOP_DIRS
+                        and (
+                            len(parts) != 1 or member.isdir() or not _is_allowed_root_static_file(parts[0])
+                        )
+                    )
+                    or (len(parts) == 1 and parts[0] in ALLOWED_TOP_DIRS and member.isfile())
+                ):
                     raise TransferSecurityError("entry outside public file allowlist")
                 target_path = Path(staging_dir, *parts)
 
@@ -914,7 +922,10 @@ def unpack(
                         _safe_chmod(walk_cur, 0o755)
 
                 target_real = os.path.realpath(str(target_path))
-                if os.path.commonpath([staging_real, target_real]) != staging_real or target_real == staging_real:
+                if (
+                    os.path.commonpath([staging_real, target_real]) != staging_real
+                    or target_real == staging_real
+                ):
                     raise TransferSecurityError(f"member escapes staging boundary: {member.name!r}")
 
                 if member.isdir():
@@ -937,9 +948,7 @@ def unpack(
                 if member.size < 0:
                     raise TransferIntegrityError(f"negative member size for {rel_posix}")
                 if total_extracted + member.size > limit_bytes:
-                    raise TransferQuotaError(
-                        f"unpacked size exceeds max_bytes ({limit_bytes})"
-                    )
+                    raise TransferQuotaError(f"unpacked size exceeds max_bytes ({limit_bytes})")
 
                 extracted_stream = tf.extractfile(member)
                 if extracted_stream is None:
@@ -1003,10 +1012,13 @@ def _atomic_publish_directory(staging_dir: Path, dest_path: Path) -> None:
     for attempt in range(6):
         # Windows can temporarily deny the rename while a newly created file is open.
         # Never remove another destination or make a fresh extraction on retry.
-        if (dest_path.exists() or dest_path.is_symlink()
-                or dest_path.resolve() != dest_path.absolute()
-                or staging_dir.resolve() != staging_dir.absolute()
-                or not os.path.samestat(original, staging_dir.lstat())):
+        if (
+            dest_path.exists()
+            or dest_path.is_symlink()
+            or dest_path.resolve() != dest_path.absolute()
+            or staging_dir.resolve() != staging_dir.absolute()
+            or not os.path.samestat(original, staging_dir.lstat())
+        ):
             raise TransferSecurityError("generation changed during publication")
         try:
             os.rename(staging_dir, dest_path)
@@ -1193,13 +1205,9 @@ def receive(
     if len(payload) > qta:
         raise TransferQuotaError(f"chunk size ({len(payload)}) exceeds quota ({qta})")
     if len(payload) > max_chunk:
-        raise TransferQuotaError(
-            f"chunk size ({len(payload)}) exceeds max_chunk_bytes ({max_chunk})"
-        )
+        raise TransferQuotaError(f"chunk size ({len(payload)}) exceeds max_chunk_bytes ({max_chunk})")
     if len(payload) > tot:
-        raise TransferIntegrityError(
-            f"chunk size ({len(payload)}) exceeds total_bytes ({tot})"
-        )
+        raise TransferIntegrityError(f"chunk size ({len(payload)}) exceeds total_bytes ({tot})")
 
     if tot == 0:
         if idx != 0 or len(payload) != 0:
@@ -1260,9 +1268,7 @@ def receive(
                 completed_gens.add(state.get("generation"))
 
             if generation in completed_gens:
-                raise TransferReplayError(
-                    f"generation {generation!r} already completed; replay rejected"
-                )
+                raise TransferReplayError(f"generation {generation!r} already completed; replay rejected")
 
             if state.get("completed"):
                 raise TransferGenerationError("a new generation requires a different private destination")
@@ -1360,9 +1366,7 @@ def _finalize(dest_path: Path, stage_dir: Path, state: dict[str, Any]) -> bool:
     if set(received_chunks.keys()) != expected_indices:
         # All bytes accounted for mathematically shouldn't happen with gaps unless 0-byte chunks,
         # but fail closed if any gap exists.
-        raise TransferIntegrityError(
-            f"non-contiguous chunk indices for generation {generation!r}"
-        )
+        raise TransferIntegrityError(f"non-contiguous chunk indices for generation {generation!r}")
 
     # Reassemble in exact index order into a private sibling temp file,
     # re-verifying EVERY persisted chunk (defends against disk truncation/tampering
@@ -1384,9 +1388,7 @@ def _finalize(dest_path: Path, stage_dir: Path, state: dict[str, Any]) -> bool:
                 meta = received_chunks[str(i)]
                 cpath = _chunk_file_path(stage_dir, i)
                 if os.path.islink(cpath) or not cpath.is_file() or cpath.stat().st_nlink != 1:
-                    raise TransferIntegrityError(
-                        f"staged chunk {i} missing or invalid during finalization"
-                    )
+                    raise TransferIntegrityError(f"staged chunk {i} missing or invalid during finalization")
                 chunk_hasher = hashlib.sha256()
                 chunk_read = 0
                 with open(cpath, "rb") as in_fp:
@@ -1401,20 +1403,15 @@ def _finalize(dest_path: Path, stage_dir: Path, state: dict[str, Any]) -> bool:
                         assembled_bytes += len(buf)
                 if chunk_read != meta["size"]:
                     raise TransferIntegrityError(
-                        f"staged chunk {i} truncated on disk: "
-                        f"expected {meta['size']}, got {chunk_read}"
+                        f"staged chunk {i} truncated on disk: expected {meta['size']}, got {chunk_read}"
                     )
                 if not hmac.compare_digest(chunk_hasher.hexdigest(), meta["sha256"]):
-                    raise TransferIntegrityError(
-                        f"staged chunk {i} corrupted on disk"
-                    )
+                    raise TransferIntegrityError(f"staged chunk {i} corrupted on disk")
             out_fp.flush()
             os.fsync(out_fp.fileno())
 
         if assembled_bytes != tot:
-            raise TransferIntegrityError(
-                f"assembled size mismatch: expected {tot}, got {assembled_bytes}"
-            )
+            raise TransferIntegrityError(f"assembled size mismatch: expected {tot}, got {assembled_bytes}")
 
         actual_full_sha = full_hasher.hexdigest()
         if not hmac.compare_digest(actual_full_sha, expected_full_sha):
@@ -1426,7 +1423,11 @@ def _finalize(dest_path: Path, stage_dir: Path, state: dict[str, Any]) -> bool:
             raise TransferSecurityError(f"dest became a symlink before publish: {dest_path}")
 
         if dest_path.exists():
-            if not dest_path.is_file() or dest_path.stat().st_nlink != 1 or sha256_file(dest_path) != expected_full_sha:
+            if (
+                not dest_path.is_file()
+                or dest_path.stat().st_nlink != 1
+                or sha256_file(dest_path) != expected_full_sha
+            ):
                 raise TransferIntegrityError("unexpected file at destination")
             tmp_assembled.unlink()
         else:
