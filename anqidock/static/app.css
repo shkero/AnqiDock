@@ -8,7 +8,7 @@
 #anqidock {
   --ink:#23262b; --sub:#616970; --line:#e6e9ed; --soft:#f7f8f9; --accent:#c45114;
   --green:#19725b; --warn:#ad460c; --indigo:#4757ad; --pad:28px; --gap:16px;
-  --cols:48px minmax(158px,1.46fr) minmax(108px,1fr) minmax(150px,1fr) minmax(108px,.82fr) minmax(78px,.67fr) minmax(91px,.62fr);
+  --cols:44px minmax(0,1.22fr) minmax(0,.9fr) minmax(0,1.55fr) minmax(128px,.84fr) 108px;
   color-scheme:light; font:14px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",Arial,sans-serif;
   font-variant-numeric:tabular-nums; color:var(--ink); background:white; container:anqi / inline-size;
   position:relative; width:100%; max-width:1600px; margin:auto; text-align:left;
@@ -27,7 +27,7 @@
 #anqidock :is(.row,.top,.brand,nav,.tools,.toolbar,.filters,.btn,.summary,.search,.pill,.dock,.inline,.lanehead,.foot,.cardhead,.actions,.notice,.field,.tabs,.tag,.between) { display:flex; align-items:center; gap:8px }
 #anqidock :is(.toolbar,.foot,.between,.cardhead) { justify-content:space-between }
 #anqidock :is(.tools,.actions,.toolbar,.foot,.between) { flex-wrap:wrap }
-#anqidock :is(.toolbar,.foot) { min-height:76px; padding-block:14px; gap:12px }
+#anqidock :is(.toolbar,.foot) { min-height:60px; padding-block:11px; gap:12px }
 #anqidock :is(main,.top,.bottom) { padding-inline:var(--pad) }
 #anqidock .top { height:64px; border-bottom:1px solid var(--line); gap:30px; background:#fff }
 #anqidock .brand { font-size:21px; font-weight:700; letter-spacing:-.035em; gap:10px }
@@ -78,10 +78,25 @@
 #anqidock .scroller, #anqidock .column, #anqidock .manifest {
   overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#c7ccd2 transparent;
 }
-#anqidock .scroller { height:532px; height:clamp(456px,round(down,calc(100vh - 286px),38px),570px); scroll-padding-block:4px; scrollbar-gutter:stable }
-.anqidock-panel #anqidock .scroller { height:clamp(190px,calc(100vh - 390px),570px) }
-#anqidock .group { padding:8px 18px; background:#f2f4f6; color:var(--sub); font-size:12px }
-#anqidock .listing:has(.selected) .scroller { padding-bottom:32px; scroll-padding-bottom:28px }
+#anqidock .scroller { height:clamp(200px,calc(100vh - 275px),608px); scroll-padding-block:4px; scrollbar-gutter:stable }
+.anqidock-panel #anqidock .wrap:has(.listing) { height:min(870px,calc(100vh - 94px)); min-height:380px; display:flex; flex-direction:column }
+.anqidock-panel #anqidock .wrap:has(.listing) :is(.top,.toolbar,.foot) { flex:none }
+.anqidock-panel #anqidock main:has(.listing), .anqidock-panel #anqidock .listing { display:flex; flex-direction:column; flex:1; min-height:0 }
+.anqidock-panel #anqidock .heading { flex:none }
+.anqidock-panel #anqidock .scroller { height:auto; flex:1; min-height:0 }
+#anqidock .path { color:var(--sub); font-size:13px }
+#anqidock .heading :is(.path,.db) { font-size:inherit }
+#anqidock .lock { display:grid; place-items:center; padding-left:var(--gap); height:100%; color:#7e8692 }
+#anqidock .lock:hover, #anqidock .ad-kv button:hover { color:var(--indigo) }
+#anqidock .lock svg { width:14px }
+#anqidock .domain { text-align:left }
+#anqidock .danger-count:not([aria-pressed=true]) b { color:var(--warn) }
+#anqidock .ad-pair { display:grid; grid-template-columns:1.35fr 1fr; gap:8px 24px; font-size:13px; overflow-wrap:anywhere }
+#anqidock .ad-pair small { display:inline-block; min-width:64px; flex:none }
+#anqidock .ad-kv button { padding:4px }
+#anqidock .ad-diff { display:block; overflow-wrap:anywhere }
+#anqidock .ad-diff div:last-child { margin-top:6px }
+#anqidock .grid.data button:hover { color:var(--indigo) }
 #anqidock .grid.data { cursor:pointer }
 #anqidock .grid.data.problem { background:#fffbf7 }
 #anqidock .grid.data.selected { background:#fff6ed }
@@ -94,13 +109,9 @@
 #anqidock input[type=checkbox]:checked:after { content:""; width:5px; height:9px; border:solid white; border-width:0 1.8px 1.8px 0; transform:translateY(-1px) rotate(45deg) }
 #anqidock input[type=checkbox]:indeterminate:after { content:""; width:8px; height:2px; background:white }
 #anqidock input[type=checkbox]:disabled { background:#f1f2f3; border-color:#d6dade; cursor:not-allowed; opacity:1 }
-#anqidock .bars { display:grid; grid-template-columns:repeat(4,1fr); gap:9px; width:min(100%,167px); text-align:center }
-#anqidock .bars i { height:5px; background:#77a493; border-radius:6px }
-#anqidock .bars .bad { background:#dd6a26 }
-#anqidock .bars .unknown { background:repeating-linear-gradient(120deg,#8d949f 0 3px,#e7ebee 3px 5px) }
 #anqidock .status, #anqidock .operate { display:flex; align-items:center; gap:6px; font-size:13px; min-width:0 }
 #anqidock .operate { justify-content:flex-end }
-#anqidock .grid time, #anqidock .heading .operate { font-size:12px }
+#anqidock .heading .operate { font-size:12px }
 #anqidock .inset { padding:14px 18px 14px 65px; background:#fafbfd; border-bottom:1px solid var(--line) }
 #anqidock .inset p { margin-top:5px }
 #anqidock .foot { position:relative; font-size:13px; color:var(--sub) }
@@ -154,12 +165,44 @@
 #anqidock .manifest th { background:var(--soft); color:var(--sub); font-weight:500; position:sticky; top:0; white-space:nowrap; z-index:1 }
 #anqidock .manifest tr:last-child td { border-bottom:0 }
 #anqidock .manifest :is(input,select) { width:130px; min-height:30px; padding:4px 7px }
-#anqidock dialog { width:min(710px,95vw); max-height:90vh; overflow:auto; color:var(--ink); border:0; border-radius:14px; padding:24px; box-shadow:0 10px 55px #14213833; background:white }
-#anqidock dialog.wide { width:min(990px,96vw) }
+#anqidock dialog {
+  position:fixed; inset:0; margin:auto; width:min(710px,95vw); max-width:calc(100vw - 24px);
+  height:fit-content; max-height:calc(100vh - 40px); padding:0; overflow:hidden;
+  color:var(--ink); border:0; border-radius:14px; box-shadow:0 10px 55px #14213833; background:white;
+}
+#anqidock dialog[open] { display:flex; flex-direction:column }
+#anqidock dialog.wide { width:min(960px,96vw) }
 #anqidock dialog::backdrop { background:#1c233550 }
-#anqidock dialog .actions { justify-content:flex-end; margin-top:20px }
-#anqidock dialog .body { margin-top:18px; overflow-wrap:anywhere }
-#anqidock dialog textarea { width:100%; resize:vertical; font-size:14px }
+#anqidock dialog > .between { flex:none; padding:19px 22px 15px }
+#anqidock dialog .actions { justify-content:flex-end }
+#anqidock dialog .ad-dialog-actions { flex:none; border-top:1px solid var(--line); padding:13px 22px }
+#anqidock #ad-action-note { margin-right:auto; min-width:0; flex:1 }
+#anqidock dialog .body { padding:2px 22px 18px; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere }
+#anqidock dialog textarea { width:100%; display:block; resize:vertical; font-size:14px; max-height:35vh }
+#anqidock #ad-preview:empty { display:none }
+#anqidock .ad-map { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) minmax(0,.91fr) minmax(0,1fr) 22px; align-items:start; gap:10px; padding:10px 8px; border-bottom:1px solid var(--line); font-size:13px }
+#anqidock .ad-map-head { position:sticky; top:-2px; background:var(--soft); color:var(--sub); z-index:1 }
+#anqidock .ad-map.invalid span { grid-column:1/-2 }
+#anqidock .ad-map button { align-self:center; height:30px }
+#anqidock .ad-map input { width:100% }
+#anqidock .ad-map select { flex:none; padding-inline:6px }
+#anqidock .ad-map [aria-invalid=true] { border-color:var(--warn); background:#fffaf5 }
+#anqidock .ad-map small { display:block; margin-top:4px; font-size:12px }
+#anqidock .ad-map .inline { min-height:34px }
+#anqidock .ad-map b { font-weight:550; min-width:0 }
+#anqidock .ad-review { display:flex; gap:14px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line) }
+#anqidock .ad-review span:last-child { margin-left:auto; max-width:40% }
+@media (max-width:780px) {
+  #anqidock .ad-map { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 20px }
+  #anqidock .ad-map button { grid-column:3; grid-row:1 }
+  #anqidock .ad-map-head { display:none }
+  #anqidock .ad-map div:has(>input)::before { display:block; color:var(--sub); font-size:12px }
+  #anqidock .ad-map div:has(>[data-prop=hosts])::before { content:"绑定域名" }
+  #anqidock .ad-map div:has(>[data-prop=db])::before { content:"库名与账号" }
+  #anqidock .ad-map div:has(>[data-prop=dir])::before { content:"目录名" }
+  #anqidock .ad-map .inline { flex-wrap:wrap }
+  #anqidock .ad-map > div:nth-child(4) { grid-column:2 }
+}
 #anqidock dialog .secret { user-select:all; color:var(--ink); word-break:break-all; font-family:monospace; font-size:16px; padding:15px; background:var(--soft); border-radius:8px }
 #anqidock .toast { position:absolute; z-index:12; top:66px; left:50%; transform:translateX(-50%); background:#242529; color:white; padding:9px 16px; border-radius:9px; box-shadow:0 4px 22px #24252922; max-width:95% }
 #anqidock button[aria-expanded=true] .glyph-down { transform:rotate(180deg) }
@@ -170,7 +213,7 @@
   #anqidock .card progress { width:38px }
 }
 @container anqi (max-width:1080px) {
-  #anqidock .wrap { --pad:18px; --gap:10px; --cols:36px minmax(144px,1.45fr) minmax(96px,1fr) minmax(130px,1fr) 100px 75px 92px }
+  #anqidock .wrap { --pad:18px; --gap:10px; --cols:34px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.34fr) 120px 94px }
   #anqidock .lane { padding:0 10px }
   #anqidock .summary { font-size:12px }
   #anqidock .top nav { gap:15px }
@@ -178,8 +221,8 @@
   #anqidock .tools .search { width:180px }
 }
 @container anqi (max-width:880px) {
-  #anqidock .wrap { --cols:32px minmax(118px,1fr) 125px 100px 90px }
-  #anqidock .grid :is(.db,time) { display:none }
+  #anqidock .wrap { --cols:32px minmax(0,1.5fr) minmax(0,1fr) 118px 90px }
+  #anqidock .grid .path { display:none }
   #anqidock .top { height:auto; min-height:64px; flex-wrap:wrap; padding-block:10px; gap:12px }
   #anqidock .top nav { height:38px }
   #anqidock .foot:has(.dock) { padding-bottom:70px }
@@ -193,15 +236,15 @@
   #anqidock .tabs button[aria-pressed=true] { border-color:#e26524; font-weight:600 }
 }
 @container anqi (max-width:600px) {
-  #anqidock .wrap { --pad:10px; --gap:7px; --cols:25px minmax(90px,1fr) 62px 82px 21px }
+  #anqidock .wrap { --pad:10px; --gap:7px; --cols:25px minmax(0,1fr) 86px 75px }
   #anqidock .grid { padding-right:7px }
   #anqidock .grid .status, #anqidock .grid .domain { font-size:12px }
-  #anqidock .grid .bars { gap:3px; font-size:10px }
-  #anqidock .grid.heading .bars { display:block; text-align:center; font-size:11px }
-  #anqidock .grid.heading .bars::before { content:"四端状态" }
-  #anqidock .grid.heading .bars span { display:none }
+  #anqidock .grid .db, #anqidock .grid .operate svg { display:none }
+  #anqidock .grid .operate { font-size:12px }
+  #anqidock .ad-pair { grid-template-columns:1fr }
+  #anqidock .filters { flex-wrap:wrap }
   #anqidock .dock { max-width:100%; flex-wrap:wrap; justify-content:center }
-  #anqidock .grid .operate span, #anqidock .heading .operate, #anqidock .brand, #anqidock .summary .tag { display:none }
+  #anqidock .brand, #anqidock .summary .tag { display:none }
   #anqidock .summary { margin-left:0; width:100% }
   #anqidock .toolbar { padding-block:11px; gap:8px }
   #anqidock .tools { width:100%; gap:6px }
@@ -213,7 +256,7 @@
   #anqidock .dock .clear { padding-left:9px }
   #anqidock .top { justify-content:center; gap:3px }
   #anqidock .column { height:420px }
-  #anqidock dialog { padding:16px }
+  #anqidock dialog :is(.body,.between,.ad-dialog-actions) { padding-inline:12px }
 }
 @media (prefers-reduced-motion:reduce) {
   #anqidock * { transition:none!important }
