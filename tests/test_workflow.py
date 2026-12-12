@@ -383,13 +383,39 @@ class CleanupTests(Fixture):
         self.a.mutate(lambda s:s["traffic"].update(b_example_com=5))
         with self.assertRaises(Denied):
             self.engine.recheck(self.job,3,True)
-        self.a.mutate(lambda s:s["traffic"].clear())
+        self.assertNotIn("receipt", self.row())
+        self.a.mutate(lambda s:s["traffic"].update(b_example_com=0))
         self.a.mutate(lambda s:s["backups"].clear())
         view = self.engine.recheck(self.job,3,True)
         with self.assertRaises(Denied):
             self.engine.cleanup(self.job,3,view["token"],True)
         self.engine.cleanup(self.job,3,view["token"],True,True)
         self.assertEqual(self.row()["phase"], "DONE")
+
+    def test_missing_counters_or_uncertain_handoff_never_unlock_cleanup(self):
+        self.ready()
+        self.a.mutate(lambda s:s["writes"].pop("b_example_com"))
+        with self.assertRaises(Denied):
+            self.engine.recheck(self.job,3,True)
+        self.assertNotIn("receipt", self.row())
+        self.a.mutate(lambda s:s["writes"].update(b_example_com=0))
+        self.b.store.put("lock/" + self.row()["generation"], None)
+        with self.assertRaises(Denied):
+            self.engine.recheck(self.job,3,True)
+        self.assertIn("b_example_com", self.a.state()["dbs"])
+
+    def test_public_downloads_listed_separately_in_approval_and_review(self):
+        from anqidock.dockcore.views import job_view
+        gen = self.a.resources(self.uid, 3)["gen"]
+        rel = "public/uploads/catalog.zip"
+        archive = self.a.volume(gen)/"files"/rel
+        archive.write_bytes(b"site-download")
+        info = self.ready()
+        summary = job_view(self.engine, self.engine.job(self.job), True)
+        self.assertEqual(summary["rows"][0]["public_archives"], [rel])
+        self.assertEqual(info["public_archives"], [rel])
+        self.assertTrue(archive.is_file())
+        self.assertFalse((self.b.volume(self.row()["generation"])/"files"/rel).exists())
 
     def test_shared_account_expired_and_wrong_receipt(self):
         def share(s):

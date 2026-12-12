@@ -14,12 +14,16 @@ def catalog(discovery, now, jobs=()):
         for record in raw["sites"]:
             row = {k:record.get(k) for k in ("id", "domain", "db", "checks", "proxy_host",
                  "proxy_id", "hosts", "template", "root", "parent", "issues", "protected", "scheme",
-                 "backup", "custom_proxy_rules", "shared_db_user", "db_registered", "protect_reasons")}
+                 "backup", "custom_proxy_rules", "shared_db_user", "db_registered", "protect_reasons",
+                 "external_storage", "non_empty_data", "unexpected_dirs", "excluded_entries")}
             active = next(((j,r) for j in jobs for r in j["rows"]
                           if j["uid"] == inst["id"] and r["id"] == row["id"] and r["phase"] not in FINAL), None)
             row["job"] = active[0]["id"] if active else None
             row["pending"] = bool(active and active[1]["lane"] == 2)
-            row["bad"] = row["checks"] != ["ok"]*4
+            row["review_needed"] = any(row[k] for k in ("custom_proxy_rules", "external_storage",
+                                                         "non_empty_data", "unexpected_dirs"))
+            row["protected"] = bool(row["protected"] or row["review_needed"])
+            row["bad"] = row["checks"] != ["ok"]*4 or row["review_needed"]
             row["eligible"] = (inst["running"] and not row["protected"] and not row["bad"]
                                and not row["job"] and row["id"] != 1)
             row["signature"] = digest(row)
@@ -55,6 +59,7 @@ def job_view(engine, job, target=False):
                    source_root=source["root"], source_proxy=source["proxy_id"],
                    size=source["resources"]["size"], excluded=source["resources"]["excluded"],
                    exceptions=source["resources"]["exceptions"], rechecked=receipt.get("ts"),
+                   public_archives=source["resources"].get("public_archives", []),
                    cleanable=bool(active and grant["started"] and raw["phase"] in ("RECHECKED", "CLEANING")
                                   and receipt.get("expires",0)>engine.store.now()),
                    expires=receipt.get("expires",0))

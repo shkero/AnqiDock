@@ -52,6 +52,23 @@ class PanelTests(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertIn("实机写入待解锁",result["message"])
 
+    def test_manual_instance_preview_revalidates_ownership_and_blocks_directory_exceptions(self):
+        instance = dict(id="local", name="anqi", port=8001, running=True, sites=[
+            dict(id=2, domain="b.example.com", hosts=["b.example.com"], db="b", root="/www/wwwroot/b",
+                 proxy_id=53, protected=False, issues=["发现非空 data/"], non_empty_data=True,
+                 checks=["ok"]*4)])
+        data = dict(path="/www/wwwroot/anqi", port=8001, uid="local", items=["b.example.com"])
+        with patch.object(plugin.live, "discover", return_value={"instances":[instance]}) as discover:
+            result = plugin._dispatch("plan", data)
+            discover.assert_called_once_with(data["path"], 8001)
+            self.assertIn("域名已绑定", result["rows"][0]["errors"])
+            result = plugin._dispatch("discover", data)
+        site = result["instances"][0]["sites"][0]
+        self.assertTrue(site["review_needed"])
+        self.assertTrue(site["protected"])
+        self.assertTrue(site["bad"])
+        self.assertFalse(site["eligible"])
+
     def test_failure_sanitization(self):
         secret=secrets.token_urlsafe(32)
         def explode():

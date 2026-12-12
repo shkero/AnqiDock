@@ -140,6 +140,7 @@ class Host:
         state["accounts"].append(row["db"])
         state["paths"][row["root"]] = gen
         state["backups"][row["db"]] = dict(status="uncovered")
+        state["traffic"][row["db"]] = state["writes"][row["db"]] = 0
         if with_proxy:
             Host.new_proxy(state, record, inst["port"])
         return sid
@@ -260,6 +261,7 @@ class Host:
         return dict(gen=gen, account=data["account"], db_hash=site["digest"],
                     files_hash=digest(files["manifest"]), template=site["template"],
                     excluded=files["excluded"], exceptions=files["exceptions"],
+                    public_archives=files["public_excluded_archives"],
                     size=files["bytes"]+(base/"data.db").stat().st_size,
                     asset=files["manifest"][asset], asset_path=asset,
                     marker_hash=digest(site["marker"]), inode=[root.stat().st_dev, root.stat().st_ino])

@@ -54,7 +54,7 @@
   const wrap = $(".wrap"), dialog = $("dialog");
   const contexts = new Map(), lanes = new Map();
   let state, uid, view = receiver ? "receive" : "sites", selectedJob, draft, timer, busy=false, modalAction;
-  let manual = null, version = 0;
+  let manual = null, version = 0, expiryTimer;
   const instance = () => state?.instances.find(x => x.id===uid);
   const job = () => state.jobs.find(x => x.id===selectedJob) || state.jobs.find(x => !x.closed) || state.jobs[0];
   function context() {
@@ -82,6 +82,7 @@
     timer=setTimeout(()=>el.hidden=true,4100);
   }
   function modal(title, body, label="", onConfirm=null, options={}) {
+    clearTimeout(expiryTimer);
     modalAction = onConfirm;
     dialog.className = options.wide?"wide":"";
     dialog.innerHTML = `<div class="between"><h2 id="ad-title">${esc(title)}</h2>${btn("close",icon("close"),"inline",'aria-label="关闭"')}</div>
@@ -89,8 +90,19 @@
       <div class="actions">${btn("close",label?"取消":"关闭")}${label?btn("confirm",esc(label),"btn "+(options.danger?"danger":"primary"),disabled(options.disabled)):""}</div>`;
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
+    if (options.validFor != null) {
+      const lock=()=>{
+        modalAction=null;
+        const confirm=$('[data-a="confirm"]',dialog);
+        if (confirm) confirm.disabled=true;
+        fail(new Error("复验回执已到期，请关闭并重新复验"));
+      };
+      if (options.validFor<=0) lock();
+      else expiryTimer=setTimeout(lock,options.validFor*1000);
+    }
   }
   function close() {
+    clearTimeout(expiryTimer);
     dialog.close();
     dialog.replaceChildren();
     modalAction=null;
@@ -210,7 +222,8 @@
       <p>${esc(s.db)} · ${esc(s.root)} · 模板 ${esc(s.template||"未知")} · ${t(state.inspected)}</p>
       <p>登记 #${s.id} · 绑定 ${esc(s.hosts.join("、")||"未知")} · 反代 ${s.proxy_id?"#"+s.proxy_id:"未确认"}</p>
       <p>反代 Host ${esc(s.proxy_host||"未知")} · 规范域名 ${esc(s.domain||"未确认")} · 既有备份 ${backup}${s.shared_db_user?" · 共享账号，禁止连删":""}</p>
-      ${s.protected?`<p>${esc(s.protect_reasons?.join(" · ")||"归属待核对，已禁止迁出和修复")}</p>`:""}
+      ${s.protected?`<p>${esc(s.protect_reasons?.join(" · ")||"请人工核对风险项，已禁止迁出和修复")}</p>`:""}
+      ${s.excluded_entries?.length?`<p>根目录排除项 ${esc(s.excluded_entries.join("、"))}</p>`:""}
       ${s.issues.length?`<p class="bad">${esc(s.issues.join(" · "))}</p>`:""}
       ${repair?`<p>补建原生反代指向当前实例 :${instance().port}，固定 Host 为 ${esc(s.domain)}。</p>`:
         s.bad?'<p>请在面板中核对现有规则和归属，插件不会覆盖自定义配置。</p>':""}</div>
@@ -246,6 +259,7 @@
         +check("consent","仅授权当次任务使用临时签名通道")+input("temp","临时面板密钥","","password","disabled"):"");
   }
   function approvalPlan(j) {
+    const downloads=j.rows.flatMap(r=>(r.public_archives||[]).map(path=>r.mapping.domain+" · "+path));
     return `<div class="stack"><p>版本 ${j.revision} · 计划 ${esc(j.hash.slice(0,12))} · 预估 ${bytes(j.total)} · 峰值预留 ${bytes(j.peak)}</p>
       ${manifest(["域名与绑定","源库 → 目标库","目标目录","容量","预检"],j.rows.map(r=>[
         `<b>${esc(r.mapping.domain)}</b><br>${esc(r.mapping.hosts.join("、"))}<br>Host ${esc(r.mapping.proxy_host)}`,
@@ -253,6 +267,7 @@
         r.errors.length?`<span class="bad">${esc(r.errors.join("、"))}</span>`:"通过"]))}
       <p>目标实例 :${j.impact.port} · CMS ${esc(j.impact.version)} · 含主站在内已有 ${j.impact.neighbors} 站。本批最多合并重启一次。</p>
       <p>需隔离并检查 ${esc(j.writers.join("、"))}。迁入后保留源站，DNS 由管理员在外部切换。</p>
+      ${downloads.length?notice("公开目录中的压缩包将不随站迁移，请另行核对下载业务。"+downloads.join("、"),true):""}
       <p>排除 ${esc([...new Set(j.rows.flatMap(r=>r.excluded))].join("、")||"无")} · 例外 ${esc([...new Set(j.rows.flatMap(r=>r.exceptions))].join("、")||"无")}</p></div>`;
   }
   function taskSelect() {
@@ -442,6 +457,7 @@
       ["源机",review.host],["源实例",review.instance],["站点",review.domain+" · websites #"+review.id],
       ["反代","项目 #"+review.proxy+" · remove_path=0"],["子库",review.db],
       ["本机账号",review.account+(review.shared?"（共享，保留）":"（独占，核销）")],["独立目录",review.root],
+      ["未迁移的公开下载包",review.public_archives?.join("、")||"无"],
       ["排除文件",review.excluded.join("、")||"无"],["例外",review.exceptions.join("、")||"无"],
       ["近期访问与写入",review.traffic+" 次访问 · "+review.writes+" 次写入"],
       ["既有备份",({success:"成功",failure:"失败",uncovered:"未覆盖",unknown:"未知"}[review.backup.status]||"未知")+" · "+date(review.backup.time)],
@@ -449,7 +465,7 @@
     confirmation("再次确认清理源站",notice("清理不可逆。目标复验有效至 "+date(review.expires)+"。本次不额外创建离线备份。",true)
       +manifest(["范围","回读结果"],info.map(([key,val])=>[key,esc(val)]))
       +(review.backup.status!=="success"?check("backup","我已知悉备份未确认成功的风险"):""),
-      "确认核销剩余资源","cleanup",{...params,token:review.token},{danger:true,extra:()=>({backup_ack:checked("backup")})});
+      "确认核销剩余资源","cleanup",{...params,token:review.token},{danger:true,validFor:review.expires-review.checked_at,extra:()=>({backup_ack:checked("backup")})});
   }
   function jobAction(action,id) {
     const j=job(), r=j?.rows.find(x=>x.id===id);
@@ -460,7 +476,7 @@
         .map(x=>rpc("review",{job:j.id,site:x.id}))).then(items=>{
         const summary=manifest(["源站与登记","反代与库号","目录与例外","既有备份","剩余项目"],
           items.map(x=>[esc(x.domain)+" #"+x.id,"#"+x.proxy+" · "+esc(x.db)+"<br>"+esc(x.account)+(x.shared?"（共享保留）":"（独占）"),
-            esc(x.root)+"<br>排除 "+esc(x.excluded.join("、")||"无")+"<br>例外 "+esc(x.exceptions.join("、")||"无"),
+            esc(x.root)+"<br>公开下载包 "+esc(x.public_archives?.join("、")||"无")+"<br>排除 "+esc(x.excluded.join("、")||"无")+"<br>例外 "+esc(x.exceptions.join("、")||"无"),
             esc(({success:"成功",failure:"失败",uncovered:"未覆盖"}[x.backup.status]||"未知"))+" "+date(x.backup.time),
             x.pending.map(step=>stepText[step]).join(" → ")]));
         const warn=items.some(x=>x.backup.status!=="success");
@@ -468,7 +484,7 @@
           +`<p>源机 ${esc(items[0].host)} · 实例 ${esc(items[0].instance)}</p>`+summary
           +(warn?check("backup","我已核对每站备份状态，知悉备份未确认成功的风险"):""),
           "确认核销本批剩余资源","cleanup_batch",{job:j.id},{wide:true,danger:true,
-            extra:()=>({reviews:items.map(x=>({site:x.id,token:x.token,backup_ack:checked("backup")}))})});
+            validFor:Math.min(...items.map(x=>x.expires-x.checked_at)),extra:()=>({reviews:items.map(x=>({site:x.id,token:x.token,backup_ack:checked("backup")}))})});
       });
       case "reviewPlan":
       case "approve": {

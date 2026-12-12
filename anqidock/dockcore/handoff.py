@@ -11,6 +11,11 @@ from .planning import read_source
 STEPS = ("stop", "detach", "refresh", "remove_proxy", "remove_db", "remove_dir")
 
 
+def measured_zero(counters, db):
+    count = counters.get(db)
+    return type(count) is int and count == 0
+
+
 class Handoff(Migration):
     def _target(self, j, r, isolated=False):
         self._check(j, "verify")
@@ -24,11 +29,15 @@ class Handoff(Migration):
                 "目标四端回读不一致")
         data = self.dst.resources(j["dest"], r["new_id"])
         require(data["gen"] == r["isolation"]["gen"], "目标快照代次有变")
+        if r.get("written"):
+            key = "lock/" + r["generation"]
+            require(site.get("isolated") is False and self.store.get(key) is True
+                    and self.dst.store.get(key) is True, "接写状态无法确认，请人工核对")
         if isolated:
             require(r.get("locked") is False and site.get("isolated") is True
                     and data == r["isolation"] and not self.dst.store.get("lock/" + r["generation"])
                     and not self.store.get("lock/" + r["generation"])
-                    and not self.dst.state()["writes"].get(m["db"]),
+                    and measured_zero(self.dst.state()["writes"], m["db"]),
                     "目标已接写、有新数据或隔离状态不明，禁止覆盖")
         return data
 
@@ -60,7 +69,7 @@ class Handoff(Migration):
                 "未找到该代次的替换意图")
         rec = self.dst.instance(j["dest"])["records"][str(r["new_id"])]
         require(rec["owner"] == j["id"] and rec.get("isolated") is True and r.get("locked") is False
-                and not self.dst.state()["writes"].get(rec["db"]), "目标接写状态变化，停止重同步")
+                and measured_zero(self.dst.state()["writes"], rec["db"]), "目标接写状态变化，停止重同步")
 
     def resync(self, job, sid, token, stopped, confirmed):
         with self.locked(self.job(job)) as j:
@@ -138,7 +147,10 @@ class Handoff(Migration):
             require(dns is True and r["phase"] in ("WRITABLE", "RECHECKED", "CLEANING")
                     and r.get("locked") and r.get("written"), "需先完成接写交接并确认外部 DNS 已切换")
             r.pop("receipt", None)
+            if r["phase"] != "CLEANING":
+                r["phase"] = "WRITABLE"
             self.save(j)
+            self._guard(j, r, j["ids"])
             self._target(j, r)
             challenge = secrets.token_hex(32)
             g = self.gate.check(job, j["hash"], True)
@@ -151,7 +163,7 @@ class Handoff(Migration):
             answer = self.gate.attest(job, sid, j["hash"], challenge, probe)
             require(fresh_equal(expected, answer), "目标挑战回执与当前批次不符")
             r["receipt"] = dict(bound=digest([answer, sid, job, j["dest"]]), ts=self.store.now(),
-                                expires=self.store.now()+120, target=evidence)
+                                expires=min(g["expires"], self.store.now()+120), target=evidence)
             if r["phase"] != "CLEANING":
                 r["phase"] = "RECHECKED"
             self.store.event(job, j["revision"], sid, "recheck", "verified", r["receipt"]["bound"])
@@ -188,7 +200,7 @@ class Handoff(Migration):
                 and not (completed("remove_db") and db is not None)
                 and not (completed("remove_dir") and gen is not None),
                 "已核销资源重新出现，禁止继续")
-        require(not state["traffic"].get(ref["db"]) and not state["writes"].get(ref["db"])
+        require(measured_zero(state["traffic"], ref["db"]) and measured_zero(state["writes"], ref["db"])
                 and not state["problems"].get(ref["db"]), "源站有残余访问、新写入或检测结果不明")
         require((rec is None and started("detach")) or (rec and digest(rec) == ref["metadata"]),
                 "源站登记已变化")
@@ -240,9 +252,12 @@ class Handoff(Migration):
         view = dict(host=self.src.id, instance=j["uid"], domain=ref["domain"], id=sid, db=db,
                     account=account, shared=shared, root=ref["root"], proxy=ref["proxy_id"],
                     excluded=ref["resources"]["excluded"], exceptions=ref["resources"]["exceptions"],
+                    public_archives=ref["resources"].get("public_archives", []),
                     backup=state["backups"].get(db, {"status":"unknown"}), traffic=state["traffic"].get(db, 0),
                     writes=state["writes"].get(db, 0), pending=pending, expires=r["receipt"]["expires"])
-        return dict(view, token=digest([job, j["hash"], r["receipt"]["bound"], view]))
+        now = self.store.now()
+        require(view["expires"] > now, "复验已到期，请重新复验")
+        return dict(view, token=digest([job, j["hash"], r["receipt"]["bound"], view]), checked_at=now)
 
     def cleanup(self, job, sid, token, confirmed, backup_ack=False):
         return self.cleanup_batch(job, [{"site":sid,"token":token,"backup_ack":backup_ack}], confirmed)
@@ -317,6 +332,7 @@ class Handoff(Migration):
                 self.src.remove_files(ref)
                 state["paths"].pop(root, None)
         def apply():
+            require(r["receipt"]["expires"] > self.store.now(), "目标复验已到期，暂停后续核销")
             if step == "refresh":
                 if key not in self.src.instance(uid)["restarts"]:
                     self.src.restart(uid, key)

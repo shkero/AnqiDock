@@ -74,12 +74,16 @@ async function selectSites(p) {
 async function endToEnd(browser) {
   let p=await start(browser);
   const target=await start(browser,true);
+  const calls=[];
+  p.on("request",req=>{if(req.method()==="POST") calls.push(req.postDataJSON());});
   await selectSites(p);
   const code=await ticket(target);
   await p.fill("#ad-code",code);
   await click(p,"pair");await ready(p);
   await visible(p,".board");
   assert.equal(await p.locator(".lane").count(),3);
+  assert(!("key" in calls.find(req=>req.op==="pair").data));
+  calls.length=0;
   assert((await p.locator(".summary").innerText()).includes("web-02"));
   assert(!(await p.locator("body").innerText()).includes(code));
   assert.deepEqual(await saved(p),[0,0]);
