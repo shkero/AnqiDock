@@ -1,5 +1,6 @@
 """BaoTa controller. Only the authenticated panel POST bridge is public."""
 
+import importlib.util
 import json
 import secrets
 import sys
@@ -7,26 +8,26 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# Some panel builds import *_main.py as a top-level module via a custom loader.
-if __package__:
-    from .dockcore import live
-    from .dockcore.domains import preview
-    from .dockcore.guard import require
-    from .dockcore.ledger import Ledger
-    from .dockcore.local import repair_plan
-    from .dockcore.rpc import respond
-    from .dockcore.views import catalog
-else:
-    plugin_root = str(Path(__file__).resolve().parent)
-    if plugin_root not in sys.path:
-        sys.path.insert(0, plugin_root)
-    from dockcore import live
-    from dockcore.domains import preview
-    from dockcore.guard import require
-    from dockcore.ledger import Ledger
-    from dockcore.local import repair_plan
-    from dockcore.rpc import respond
-    from dockcore.views import catalog
+PLUGIN_ROOT = Path(__file__).resolve().parent
+VERSION = json.loads((PLUGIN_ROOT / "info.json").read_text("utf-8"))["versions"]
+
+# BaoTa reloads the top-level controller independently of its imported modules.
+# Bind its relative imports to this release without changing the panel's sys.path.
+if not __package__:
+    __package__ = "_anqidock_" + VERSION.replace(".", "_")
+    if __package__ not in sys.modules:
+        spec = importlib.util.spec_from_file_location(__package__, str(PLUGIN_ROOT / "__init__.py"))
+        package = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package)
+        sys.modules.setdefault(__package__, package)
+
+from .dockcore import live
+from .dockcore.domains import preview
+from .dockcore.guard import require
+from .dockcore.ledger import Ledger
+from .dockcore.local import repair_plan
+from .dockcore.rpc import respond
+from .dockcore.views import catalog
 
 
 PRIVATE = Path("/www/server/panel/data/anqidock")
@@ -53,7 +54,7 @@ def _management(request, session):
     op = request.form.get("op")
     if op == "bootstrap":
         session.setdefault("anqidock_csrf", secrets.token_urlsafe(32))
-        return dict(csrf=session["anqidock_csrf"])
+        return dict(csrf=session["anqidock_csrf"], version=VERSION)
     token = session.get("anqidock_csrf")
     require(
         token and secrets.compare_digest(token, request.headers.get("X-AnqiDock-CSRF", "")),

@@ -6,6 +6,7 @@ import json
 import stat
 import tempfile
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,8 +36,14 @@ MANIFEST = (
 def build(output=ROOT / "dist/anqidock.zip"):
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    if json.loads((PLUGIN / "info.json").read_text("utf-8"))["name"] != "anqidock":
+    info = json.loads((PLUGIN / "info.json").read_text("utf-8"))
+    if info["name"] != "anqidock":
         raise ValueError("invalid plugin name")
+    version = info["versions"]
+    major, minor, patch = map(int, version.split("."))
+    # ZIP timestamps have two-second granularity. Vary them by release so an
+    # in-place upgrade also invalidates same-size Python bytecode and HTTP caches.
+    stamp = datetime(2026, 1, 1) + timedelta(days=major * 1000 + minor, seconds=2 * patch)
     tmp = output.with_suffix(".zip.part")
     directories = {
         str(path) + "/"
@@ -48,7 +55,7 @@ def build(output=ROOT / "dist/anqidock.zip"):
         for filename in sorted(
             {d.replace(chr(92), "/") for d in directories} | {"anqidock/" + name for name in MANIFEST}
         ):
-            entry = zipfile.ZipInfo(filename, (2026, 1, 1, 0, 0, 0))
+            entry = zipfile.ZipInfo(filename, stamp.timetuple()[:6])
             entry.create_system = 3
             if filename.endswith("/"):
                 entry.external_attr = ((stat.S_IFDIR | 0o755) << 16) | 16
@@ -58,6 +65,9 @@ def build(output=ROOT / "dist/anqidock.zip"):
                 if path.resolve() != path or not path.is_file():
                     raise ValueError("unexpected link or missing file in build manifest")
                 data = path.read_bytes()
+                if filename == "anqidock/index.html":
+                    for asset in (b"app.css", b"app.js"):
+                        data = data.replace(asset + b'"', asset + b'?v=' + version.encode("ascii") + b'"')
                 if filename.endswith(".py"):
                     compile(data, filename, "exec")
                 if not filename.endswith(".png"):

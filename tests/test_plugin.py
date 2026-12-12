@@ -140,7 +140,11 @@ class PanelTests(unittest.TestCase):
                 )
                 self.assertEqual(z.getinfo("anqidock/install.sh").external_attr >> 16 & 0o777, 0o755)
                 self.assertFalse(any("simulator/" in f or "design-assets" in f for f in z.namelist()))
-                self.assertEqual(json.loads(z.read("anqidock/info.json"))["name"], "anqidock")
+                info = json.loads(z.read("anqidock/info.json"))
+                self.assertEqual(info["name"], "anqidock")
+                html = z.read("anqidock/index.html").decode()
+                for asset in ("app.css", "app.js"):
+                    self.assertIn(asset + "?v=" + info["versions"], html)
                 self.assertTrue(z.read("anqidock/icon.png").startswith(b"\x89PNG"))
                 self.assertNotIn(b"\r", z.read("anqidock/install.sh"))
                 js = z.read("anqidock/static/app.js")
@@ -153,7 +157,24 @@ class PanelTests(unittest.TestCase):
                     "-I",
                     "-B",
                     "-c",
-                    "import runpy; p=runpy.run_path('anqidock_main.py'); assert 'anqidock_main' in p",
+                    """
+import json, runpy, sys
+from pathlib import Path
+sys.modules["dockcore"] = None
+before = list(sys.path)
+current = runpy.run_path("anqidock_main.py")
+assert "anqidock_main" in current
+assert sys.path == before
+current["live"].old_release = True
+info = json.loads(Path("info.json").read_text("utf-8"))
+info["versions"] = "99.99.99"
+Path("info.json").write_text(json.dumps(info), "utf-8")
+updated = runpy.run_path("anqidock_main.py")
+assert updated["VERSION"] == "99.99.99"
+assert not hasattr(updated["live"], "old_release")
+assert current["live"] is not updated["live"]
+assert sys.path == before and sys.modules["dockcore"] is None
+""",
                 ],
                 cwd=root / "anqidock",
                 check=True,
