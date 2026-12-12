@@ -27,7 +27,7 @@ def report(root, event, **evidence):
 
 
 def child(root, mib):
-    lab = Lab(root, count=3, anomalies=False)
+    lab = Lab(root, count=3, anomalies=False, fixture_transfer=True)
     uid = next(iter(lab.src.state()["instances"]))
     target = next(iter(lab.dst.state()["instances"]))
     flow = lab.flow
@@ -73,7 +73,13 @@ def resume(root):
     partial = transfer.get_receive_status(root / "target/stage" / first["gen"] / "files.tgz")
     assert partial and not partial["completed"] and partial["generation"] == first["gen"]
     tracemalloc.start()
-    lab = Lab(root)  # Background worker reconstructs the exact original plan on startup.
+    # Opening an old ledger in the default lab must not restart an import.
+    idle = Lab(root)
+    idle.close()
+    assert idle.flow.job(first["job"])["rows"][0]["phase"] == "IMPORTING"
+    assert digest(idle.src.state()) == first["control"]
+    # Only the disposable fixture may exercise the legacy import path.
+    lab = Lab(root, fixture_transfer=True)
     lab.close()
     j = lab.flow.job(first["job"])
     r = j["rows"][0]
