@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import secrets
+import threading
 
 from .guard import Denied, digest, number, require
 
@@ -10,6 +11,8 @@ class TemporaryAPI:
     """Simulation of an explicitly approved, process-scoped panel signing session."""
     def __init__(self):
         self._keys = {}
+        self._expiry = {}
+        self._lock = threading.RLock()
 
     def authorize(self, job, evidence, consent, panel_open, whitelisted, key):
         require(evidence.get("reason") == "version_route_blocked"
@@ -18,22 +21,39 @@ class TemporaryAPI:
         require(consent is True and panel_open is True and whitelisted is True,
                 "须当次授权并由目标管理员手动确认面板 API 与出口 IP 白名单")
         require(isinstance(key, bytearray) and 16 <= len(key) <= 256, "临时授权无效")
-        self.clear(job)
-        self._keys[job] = key
+        with self._lock:
+            self.clear(job)
+            self._keys[job] = key
+            timer = threading.Timer(3600, self.clear, args=(job, key))
+            timer.daemon = True
+            self._expiry[job] = timer
+            timer.start()
 
     def sign(self, job, method, now):
-        require(method in {"submit", "chunk", "status", "verify"} and job in self._keys,
-                "临时签名通道需要重新授权")
-        inner = hashlib.md5(self._keys[job]).hexdigest()
-        return hashlib.md5((str(now) + inner).encode("ascii")).hexdigest()
+        with self._lock:
+            require(method in {"submit", "chunk", "status", "verify"} and job in self._keys,
+                    "临时签名通道需要重新授权")
+            inner = hashlib.md5(self._keys[job]).hexdigest()
+            return hashlib.md5((str(now) + inner).encode("ascii")).hexdigest()
 
-    def clear(self, job):
-        key = self._keys.pop(job, None)
-        if key is not None:
-            key[:] = bytes(len(key))
+    def clear(self, job, expected=None):
+        with self._lock:
+            # A previous grant's timer must not erase a replacement.
+            if expected is not None and self._keys.get(job) is not expected:
+                return
+            key = self._keys.pop(job, None)
+            if key is not None:
+                key[:] = bytes(len(key))
+                self._expiry.pop(job).cancel()
+
+    def close(self):
+        with self._lock:
+            for job in list(self._keys):
+                self.clear(job)
 
     def has(self, job):
-        return job in self._keys
+        with self._lock:
+            return job in self._keys
 
 
 class Gate:
@@ -86,8 +106,11 @@ class Gate:
         return grant
 
     def active(self, grant):
-        return bool(grant and not grant["revoked"] and grant["expires"] > self.store.now()
-                    and grant["target"] == self.host)
+        valid = bool(grant and not grant["revoked"] and grant["expires"] > self.store.now()
+                     and grant["target"] == self.host)
+        if grant and not valid:
+            self.api.clear(grant["job"])
+        return valid
 
     def check(self, job, plan=None, started=False):
         grant = self.store.get("grant/" + job)

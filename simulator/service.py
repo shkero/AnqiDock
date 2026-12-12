@@ -27,6 +27,7 @@ class Lab:
 
     def close(self):
         self.queue.shutdown(wait=True)
+        self.flow.gate.api.close()
 
     def submit(self, job):
         with self.mutex:

@@ -15,6 +15,24 @@ PAGES = {"/":"source", "/target":"target"}
 FILES = {"/anqidock/static/app.css":"text/css", "/anqidock/static/app.js":"text/javascript"}
 
 
+def state_path(path):
+    """Only resume an explicitly marked lab. Never adopt a user's existing site tree."""
+    if not path.name or path.name == "..":
+        raise ValueError("请选择独立的演练数据子目录")
+    root = path.parent.resolve() / path.name
+    marker = root / ".anqidock-lab"
+    if root.is_symlink() or root.resolve() != root or root.is_mount():
+        raise ValueError("演练数据目录不能是链接或挂载点")
+    if root.exists():
+        if (not marker.is_file() or marker.is_symlink() or marker.stat().st_size != 3
+                or marker.read_bytes() != b"v1\n"):
+            raise ValueError("目录未标记为演练环境，请提供未使用的新路径")
+    else:
+        root.mkdir(parents=True, mode=0o700)
+        marker.write_bytes(b"v1\n")
+    return root
+
+
 def make_server(lab, port=0):
     tokens = {role:secrets.token_urlsafe(32) for role in PAGES.values()}
 
@@ -83,7 +101,11 @@ def main():
     parser.add_argument("--state", type=Path,help="Private persistent lab directory")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="anqidock-") as temporary:
-        lab = Lab(args.state or Path(temporary),args.sites,args.instances)
+        try:
+            directory = state_path(args.state) if args.state else Path(temporary).resolve()
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc) if isinstance(exc, ValueError) else "无法安全打开演练目录")
+        lab = Lab(directory,args.sites,args.instances)
         try:
             with make_server(lab,args.port) as server:
                 base = "http://127.0.0.1:" + str(server.server_port)

@@ -87,6 +87,8 @@ class Migration:
             j["channel"] = "signed"
         else:
             j["channel"] = "direct"
+            self.gate.api.clear(j["id"])
+            require(not key, "直连模式无需面板密钥")
         try:
             return self.gate.consume(code, j["id"], self.src.id, j["uid"], j["ids"], j.get("peak", 0))
         except Exception:
@@ -144,8 +146,12 @@ class Migration:
                 row.pop("receipt",None)
                 if row["phase"]=="RECHECKED":
                     row["phase"]="WRITABLE"
-            self._transition(j, "submit")
-            self.save(j)
+            try:
+                self._transition(j, "submit")
+                self.save(j)
+            except Exception:
+                self.gate.revoke(job)
+                raise
             return j
 
     def approve(self, job, token, confirmed):
@@ -360,9 +366,9 @@ class Migration:
     def run(self, job):
         """Execute outside the HTTP request. On worker loss, resume from durable checkpoints."""
         with self.locked(self.job(job)) as j:
-            self._check(j)
             waiting = []
             try:
+                self._check(j)
                 for r in j["rows"]:
                     if r["phase"] not in ("QUEUED", "IMPORTING"):
                         continue

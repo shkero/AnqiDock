@@ -39,7 +39,8 @@ class LocalPlans:
 
     def execute(self, job, token, confirmed):
         plan = self.store.get("local/" + job)
-        require(confirmed is True and plan and plan["host"] == self.node.id
+        require(confirmed is True and plan and plan["host"] == self.node.id and job == plan["id"]
+                and digest({k:v for k,v in plan.items() if k != "hash"}) == token
                 and token == plan["hash"] and plan["expires"] > self.store.now()
                 and not plan["finished"], "请重新预检并确认最新计划")
         uid, site = plan["uid"], plan["site"]
