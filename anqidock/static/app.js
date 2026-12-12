@@ -24,7 +24,7 @@
   const field = id => $("#ad-"+id);
   const value = id => field(id)?.value.trim() || "";
   const checked = id => !!field(id)?.checked;
-  const phaseText = {PREFLIGHT:"待预检", QUEUED:"已排队", IMPORTING:"迁入中", PENDING_CUTOVER:"已验收",
+  const phaseText = {PREFLIGHT:"待预检", QUEUED:"已排队", IMPORTING:"迁入中", RESYNCING:"全量重同步", PENDING_CUTOVER:"已验收",
     ENABLING:"接写锁已启用", WRITABLE:"目标已接写", RECHECKED:"待清源", CLEANING:"清源中", DONE:"已清源", ARCHIVED:"保留源站"};
   const stepText = {snapshot:"单事务快照", transfer:"分块传输", import:"导入与解包", mount:"存量库挂载",
     proxy:"建立反代", restart:"合并刷新", verify:"回环验站", approve:"目标核准", start:"源端确认", enable:"开放接写",
@@ -170,7 +170,8 @@
     const filters=[["all","全部",""],["bad","异常","warn"],["pending","待切流","clock"]];
     const shown=filtered();
     let count=shown.filter(s=>c.picks.has(s.id)).length;
-    const normal=shown.filter(s=>!s.protected), protectedRows=shown.filter(s=>s.protected);
+    const protectedRows=shown.filter(s=>s.protected);
+    const normal=shown.filter(s=>!s.protected && !s.bad), problems=shown.filter(s=>!s.protected && s.bad);
     return `<div class="toolbar"><div class="filters">
       ${filters.map(([id,label,glyph])=>btn("filter",(glyph?icon(glyph):"")+label+` <b>${id==="all"?all.length:all.filter(s=>s[id]).length}</b>`,"pill",`aria-pressed="${id===c.filter}" data-id="${id}"`)).join("")}
       </div><div class="tools">${c.query?`<small>命中 ${shown.length} 站</small>`:""}${search("query",c.query,"搜索域名或数据库")}
@@ -181,19 +182,21 @@
         <span>站点域名</span><span class="db">分站库</span><span class="bars"><span>登记</span><span>库</span><span>反代</span><span>目录</span></span>
         <span>巡检状态</span><time>最近巡检</time><span class="operate">操作</span></div>
         <div class="scroller" tabindex="0" aria-label="分站列表">
-        ${shown.length?normal.map(siteRow).join(""):empty("没有匹配的分站","可调整搜索条件或切换速筛。",btn("reset","显示全部"))}
-        ${protectedRows.length?`<div class="group">受保护或归属待核对 · ${protectedRows.length} 站</div>${protectedRows.map(siteRow).join("")}`:""}</div></div>
+        ${shown.length?problems.map(siteRow).join(""):empty("没有匹配的分站","可调整搜索条件或切换速筛。",btn("reset","显示全部"))}
+        ${protectedRows.length?`<div class="group">受保护或归属待核对 · ${protectedRows.length} 站</div>${protectedRows.map(siteRow).join("")}`:""}
+        ${protectedRows.length && normal.length?`<div class="group">其他分站 · ${normal.length} 站</div>`:""}${normal.map(siteRow).join("")}</div></div>
       <div class="foot"><span id="ad-range"></span>
       ${c.picks.size?`<div class="dock"><b>已选 ${c.picks.size} 站</b>${c.picks.size-count?`<span>筛选外 ${c.picks.size-count} 站</span>`:""}
         ${btn("clear","取消选择","clear")}${btn("migrate","迁出所选 "+icon("out"),"go",disabled(c.changed.length || receiver))}</div>`:""}
-      <div class="inline">${primary?btn("main","主站详情","text"):""}${icon("pin")}异常置顶</div></div>`;
+      <div class="inline">${state.evidence?.length?btn("evidence","探测证据","text"):""}${primary?btn("main","主站详情","text"):""}${icon("pin")}异常置顶</div></div>`;
   }
   function siteRow(s) {
     const ctx=context(), selected=ctx.picks.has(s.id), expanded=ctx.open.has(s.id);
     const unknown=s.checks.includes("unknown");
     const status=unknown?"核对失败":s.bad?s.issues[0]||"异常":s.pending?"待切流":s.job?"迁移任务":s.protected?"受保护":"正常";
+    const backup=({ok:"成功",success:"成功",failed:"失败",failure:"失败",uncovered:"未覆盖"}[s.backup?.status]||"未知");
     const tone=unknown?"unknown":s.bad?"bad":s.job?"blue":"good";
-    const action=s.job?"查看任务":s.bad?"预览修复":"详情";
+    const action=s.job?"查看任务":s.bad && !s.protected?"预览修复":"详情";
     const repair=!s.protected && !s.proxy_id && s.checks.join()==="ok,ok,bad,ok";
     const labels=["登记","库","反代","目录"];
     const checks=s.checks.map((x,i)=>labels[i]+({ok:"正常",bad:"异常",unknown:"未知"}[x]||"未知")).join(" · ");
@@ -206,6 +209,8 @@
       ${expanded?`<div class="inset between"><div><b>${checks}</b>
       <p>${esc(s.db)} · ${esc(s.root)} · 模板 ${esc(s.template||"未知")} · ${t(state.inspected)}</p>
       <p>登记 #${s.id} · 绑定 ${esc(s.hosts.join("、")||"未知")} · 反代 ${s.proxy_id?"#"+s.proxy_id:"未确认"}</p>
+      <p>反代 Host ${esc(s.proxy_host||"未知")} · 规范域名 ${esc(s.domain||"未确认")} · 既有备份 ${backup}${s.shared_db_user?" · 共享账号，禁止连删":""}</p>
+      ${s.protected?`<p>${esc(s.protect_reasons?.join(" · ")||"归属待核对，已禁止迁出和修复")}</p>`:""}
       ${s.issues.length?`<p class="bad">${esc(s.issues.join(" · "))}</p>`:""}
       ${repair?`<p>补建原生反代指向当前实例 :${instance().port}，固定 Host 为 ${esc(s.domain)}。</p>`:
         s.bad?'<p>请在面板中核对现有规则和归属，插件不会覆盖自定义配置。</p>':""}</div>
@@ -378,7 +383,7 @@
     });
   }
   async function createPreview(data) {
-    const plan=await rpc("plan",data);
+    const plan=await rpc("plan",{...manual,...data});
     const repair=!!data.site;
     const diff=repair?`<p>仅创建反代并核验 ${esc(plan.rows[0].domain)} 的规范 Host 与实例端口。已有库、登记和目录保持不变。</p>`+
       manifest(["绑定域名","发送 Host","上游"],plan.rows.map(r=>[esc(r.hosts.join("、")),esc(r.proxy_host),esc(r.upstream)])):
@@ -406,7 +411,7 @@
     }
   }
   async function pairData(op) {
-    const code=value("code"),key=value("temp");
+    const code=value("code"),key=checked("consent") && state.restriction?.confirmed?value("temp"):undefined;
     field("code").value="";
     if (field("temp")) field("temp").value="";
     if (op==="pair") {
@@ -426,7 +431,7 @@
       const params={...data,confirmed:true,...(options.extra?.()||{})};
       const result=await rpc(op,params);
       close();
-      if (op==="cancel" || op==="archive" || op==="cleanup") selectedJob=null;
+      if (["cancel","archive","cleanup","cleanup_batch"].includes(op)) selectedJob=null;
       await refresh();
       if (op==="recheck") cleanupView(data,result);
       else toast(options.message || "已完成并回读");
@@ -499,7 +504,12 @@
   async function perform(action,id) {
     const c=context();
     switch(action) {
-      case "sites":
+      case "sites": {
+        const fromTasks=view==="jobs" || view==="receive";
+        navigate(action);
+        if (fromTasks && role) await refresh();
+        return;
+      }
       case "receive":
       case "jobs": return navigate(action);
       case "close": return close();
@@ -535,6 +545,7 @@
           if (state.instances.length) manual=config;
           close();
         });
+      case "evidence": return modal("只读探测证据",state.evidence.map(x=>`<p>${esc(x)}</p>`).join(""));
       case "main": {
         const s=instance().sites.find(x=>x.id===1);
         return modal("默认主站 · 受保护",`<p>${esc(s.domain)} · ${esc(s.db)} · ${esc(s.root)}</p><p>${esc(s.issues.join("、")||"四端核对正常")}</p><p>默认主站不能迁出或删除。</p>`);

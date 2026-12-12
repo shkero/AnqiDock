@@ -235,7 +235,7 @@ class Host:
         result = []
         for inst in state["instances"].values():
             info = {k:inst[k] for k in ("id", "name", "port", "running", "version")}
-            info["sites"] = [self.inspect(state, inst, s)
+            info["sites"] = [dict(self.inspect(state, inst, s), backup=state["backups"].get(s["db"]))
                              for s in sorted(inst["records"].values(), key=lambda r:r["id"])]
             result.append(info)
         return dict(instances=sorted(result, key=lambda i:i["port"]), evidence=[])

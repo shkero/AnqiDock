@@ -85,6 +85,23 @@ async function endToEnd(browser) {
   assert.deepEqual(await saved(p),[0,0]);
   await visible(target,'[data-a=approve]');
   assert((await target.locator(".summary").innerText()).includes("web-01"));
+  await click(target,"revoke");await apply(target);
+  await visible(p,"[data-a=reauth]");
+  for (const page of [p,target]) assert.equal(await page.locator(".summary").count(),0);
+  const nextCode=await ticket(target);
+  await click(p,"reauth");
+  await p.fill("#ad-code",nextCode);
+  await apply(p);
+  await visible(target,"[data-a=approve]:enabled");
+  assert(!(await p.locator("body").innerText()).includes(nextCode));
+  await click(target,"approve");await apply(target);
+  await waitText(p,"确认启动");
+  await click(p,"card");
+  await p.fill("[data-db]","destination_only");
+  await click(p,"rename");await apply(p);
+  assert.equal(await act(p,"reviewPlan").innerText(),"核对计划");
+  await visible(target,"[data-a=approve]:enabled");
+  await waitText(target,"destination_only");
   await click(target,"approve");await apply(target);
   await waitText(p,"确认启动");
   await click(p,"reviewPlan");await apply(p);
@@ -106,7 +123,7 @@ async function endToEnd(browser) {
   await click(p,"history");
   await waitText(p,"已清源");
   await click(p,"close");
-  await click(p,"sites");
+  await click(p,"sites");await ready(p);
   assert.equal(await p.locator(".grid.data").count(),25);
   await p.locator(".grid.data").first().click();
   await click(p,"repair");await apply(p);
@@ -195,7 +212,7 @@ async function layout(browser) {
   const browser=await chromium.launch();
   try {
     await endToEnd(browser);
-    console.log("Two-host approval, browser close, cutover, retirement and creation passed");
+    console.log("Revocation, new code, rename, two-host reapproval, browser close, cutover, retirement and creation passed");
     await layout(browser);
     console.log("Single/multiple instances, 3/14/15/20 site layouts and narrow screens passed");
     assert.deepEqual(errors,[]);

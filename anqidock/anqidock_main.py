@@ -62,7 +62,7 @@ def _dispatch(op,data):
     result = dict(mode="panel", writable=False, now=now, jobs=[], windows=[], notice=LOCK)
     if op == "poll":
         return result
-    if op == "discover":
+    if op == "discover" or (op == "plan" and data.get("path")):
         discovery = live.discover(data.get("path"),data.get("port"))
     else:
         discovery = live.discover()
