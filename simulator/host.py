@@ -303,12 +303,24 @@ class Host:
                      obs["asset_path"][6:], obs["asset"], fetch=fetch, require_https=row["scheme"]=="https")
         return digest([self.id, uid, sid, obs["db_hash"], obs["files_hash"], p["id"]])
 
-    def neighbors(self, uid, excluded):
+    def sample_neighbors(self, uid, excluded, required=False):
+        """Select a known-good neighbor before any change; never switch samples after a failure."""
+        state = self.state()
+        inst = state["instances"][uid]
+        others = sorted(r["id"] for r in inst["records"].values()
+                        if r["id"] not in excluded and r["id"] != 1)
+        healthy = [sid for sid in others if
+                   self.inspect(state, inst, inst["records"][str(sid)])["checks"] == ["ok"]*4]
+        require(healthy or (not others and not required), "没有可用于验收的健康既有邻站")
+        sample = [1] + healthy[:1]
+        self.neighbors(uid, sample)
+        return sample
+
+    def neighbors(self, uid, sample):
         inst = self.instance(uid)
-        others = [r["id"] for r in inst["records"].values() if r["id"] not in excluded and r["id"] != 1]
-        self.verify(uid, 1)
-        if others:
-            self.verify(uid, min(others))
+        for sid in sample:
+            require(str(sid) in inst["records"], "预检选定的邻站不再存在")
+            self.verify(uid, sid)
         return True
 
     def restart(self, uid, key):

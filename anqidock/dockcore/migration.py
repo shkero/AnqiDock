@@ -98,6 +98,7 @@ class Migration:
         target = self.dst.instance(j["dest"])
         j.update(rows=rows, total=total, peak=peak, revision=j["revision"]+1,
                  impact=dict(version=target["version"], port=target["port"],
+                             sample=self.dst.sample_neighbors(j["dest"], [], required=True),
                              neighbors=len(target["records"]), restarts=1))
         j["hash"] = plan_hash(j)
         self._transition(j, "submit")
@@ -288,7 +289,7 @@ class Migration:
         self._check(j, "verify")
         self._hit("before_verify", r["id"])
         proof = self.dst.verify(dest, sid, r["source"]["resources"])
-        self.dst.neighbors(dest, [x.get("new_id") for x in j["rows"]])
+        self.dst.neighbors(dest, j["impact"]["sample"])
         self._check(j)
         self.dst.store.event(j["id"], j["revision"], r["id"], "verify", "verified", proof)
         r.update(phase=PENDING, accepted=self.store.now(), proof=proof, step="verify", error="",

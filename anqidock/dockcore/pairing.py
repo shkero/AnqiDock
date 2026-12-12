@@ -32,6 +32,9 @@ class TemporaryAPI:
         if key is not None:
             key[:] = bytes(len(key))
 
+    def has(self, job):
+        return job in self._keys
+
 
 class Gate:
     def __init__(self, store, host):

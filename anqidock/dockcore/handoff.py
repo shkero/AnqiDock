@@ -114,7 +114,7 @@ class Handoff(Migration):
             g = self.gate.check(job, j["hash"], True)
             def probe():
                 actual = self.dst.verify(j["dest"], r["new_id"])
-                self.dst.neighbors(j["dest"], [x.get("new_id") for x in j["rows"]])
+                self.dst.neighbors(j["dest"], j["impact"]["sample"])
                 return actual
             evidence = probe()
             expected = digest([challenge, job, sid, j["dest"], g["binding"], j["hash"], evidence])
@@ -213,6 +213,8 @@ class Handoff(Migration):
             require(view["backup"]["status"] == "success" or backup_ack is True,
                     "请确认知悉备份缺失、失败或未知的风险")
             require(r.get("approved_shared", view["shared"]) == view["shared"], "账号排他性有变化")
+            if "sample" not in r:
+                r["sample"] = self.src.sample_neighbors(j["uid"], j["ids"])
             r.update(phase="CLEANING", approved_shared=view["shared"])
             self.save(j)
             for name in view["pending"]:
@@ -268,7 +270,7 @@ class Handoff(Migration):
                 return sid not in state["instances"][uid]["records"]
             if step == "refresh":
                 return (key in state["instances"][uid]["restarts"]
-                        and self.src.neighbors(uid, [r["id"]]))
+                        and self.src.neighbors(uid, r["sample"]))
             if step == "remove_proxy":
                 return (pid not in state["proxies"] and root in state["paths"] and (base/"files").is_dir()
                         and all(p["nginx_ok"] for p in state["proxies"].values()))
