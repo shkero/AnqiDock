@@ -41,7 +41,7 @@ def job_view(engine, job, target=False):
                               "total", "peak", "impact", "writers", "created", "channel")}
     blocked = any(r["errors"] for r in job["rows"])
     out.update(paired=active, approved=active and grant["approved"],
-               confirmed=active and grant["started"], blocked=blocked,
+               confirmed=active and job["started"] and grant["started"], blocked=blocked,
                paused=bool(engine.store.get("pause/" + job["id"])))
     if active:
         node = engine.src if target else engine.dst

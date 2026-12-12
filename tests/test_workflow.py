@@ -179,6 +179,26 @@ class WorkflowTests(Fixture):
         with self.assertRaises(Denied):
             self.engine.cleanup(self.job,3,view["token"],True)
 
+    def test_lost_start_confirmation_ack_can_resume_same_plan_once(self):
+        original = fingerprint(self.b)
+        self.pair()
+        self.engine.approve(self.job, self.token, True)
+        self.fault("start_ack", 0)
+        with self.assertRaises(ConnectionError):
+            self.engine.confirm(self.job, self.token, True)
+        self.assertEqual(fingerprint(self.b), original)
+        from anqidock.dockcore.views import job_view
+        pending = job_view(self.engine, self.engine.job(self.job))
+        self.assertTrue(pending["approved"])
+        self.assertFalse(pending["confirmed"])
+        self.engine = Handoff(self.a, self.b)
+        self.engine.confirm(self.job, self.token, True)
+        with self.assertRaises(Denied):
+            self.engine.confirm(self.job, self.token, True)
+        self.engine.run(self.job)
+        self.assertEqual(self.row()["phase"], PENDING)
+        self.assertEqual(len(self.b.instance(self.dest)["restarts"]), 1)
+
     def test_plan_tamper(self):
         j=self.pair()
         j["rows"][0]["mapping"]["db"]="modified"

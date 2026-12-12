@@ -170,14 +170,17 @@ class Migration:
             if not j["started"]:
                 check_fresh(self.src, self.dst, j)
             self.store.event(job, j["revision"], 0, "start", "intent", token)
+            grant = self.gate.check(job, token)
+            require(not (grant["started"] and j["started"]), "当前计划已经启动，请从检查点继续")
             self._transition(j, "start")
+            self._hit("start_ack", 0)
             self.gate.check(job, token, True)
-            self.store.event(job, j["revision"], 0, "start", "verified", token)
             j["started"] = True
             for r in j["rows"]:
                 if r["phase"] == "PREFLIGHT":
                     r["phase"] = "QUEUED"
             self.save(j)
+            self.store.event(job, j["revision"], 0, "start", "verified", token)
 
     def _check(self, j, method="status"):
         grant = self.gate.check(j["id"], j["hash"], True)

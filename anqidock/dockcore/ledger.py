@@ -23,8 +23,9 @@ CREATE TABLE IF NOT EXISTS journal(
     seq INTEGER PRIMARY KEY, ts INTEGER, job TEXT, revision INTEGER, site INTEGER,
     step TEXT, phase TEXT, evidence TEXT
 );
-CREATE UNIQUE INDEX IF NOT EXISTS done_once ON journal(job,revision,site,step,phase)
-    WHERE phase = 'verified';
+CREATE UNIQUE INDEX IF NOT EXISTS verified_effect ON journal(job,revision,site,step,phase)
+    WHERE phase = 'verified' AND step NOT IN ('pair','approve','start','recheck','revoke','pause');
+DROP INDEX IF EXISTS done_once;
 """
 STEPS = {
     "create_db", "initialize", "proxy", "snapshot", "transfer", "import", "mount",
@@ -156,13 +157,38 @@ class Ledger:
             return [dict(x) for x in db.execute(
                 "SELECT * FROM journal WHERE (? IS NULL OR job=?) ORDER BY seq", (job, job))]
 
-    def export(self, fmt, job=None):
+    def _audit_rows(self, job):
+        """Correlate immutable endpoints and assigned IDs. Do not export the job documents."""
         rows = self.events(job)
+        scopes = {}
+        with self.tx(False) as db:
+            for row in rows:
+                jid = row["job"]
+                if jid not in scopes:
+                    doc = self.read(db, "job/" + jid) or self.read(db, "local/" + jid, {})
+                    ids = (doc.get("source", doc.get("host")), doc.get("uid"),
+                           doc.get("target"), doc.get("dest"))
+                    fingerprints = [s if isinstance(s,str) and re.fullmatch("[a-f0-9]{16,64}", s)
+                                    else None for s in ids]
+                    matches = {r["id"]:r for r in doc.get("rows", []) if "source" in r and "id" in r}
+                    scopes[jid] = fingerprints, matches
+                (src, origin, dst, dest), matches = scopes[jid]
+                match = matches.get(row["site"], {})
+                row.update(source_host=src, source_instance=origin, target_host=dst, target_instance=dest)
+                for field, value in (("source_proxy", match.get("source", {}).get("proxy_id")),
+                                     ("target_site", match.get("new_id")), ("target_proxy", match.get("proxy_id"))):
+                    row[field] = value if type(value) is int and value > 0 else None
+        return rows
+
+    def export(self, fmt, job=None):
+        rows = self._audit_rows(job)
         if fmt == "json":
             return canonical(rows)
         require(fmt == "csv", "未知导出格式")
         buf = io.StringIO(newline="")
-        writer = csv.DictWriter(buf, fieldnames="seq ts job revision site step phase evidence".split())
+        columns = ("seq ts job revision site step phase evidence source_host source_instance "
+                   "target_host target_instance source_proxy target_site target_proxy")
+        writer = csv.DictWriter(buf, fieldnames=columns.split())
         writer.writeheader()
         writer.writerows(rows)
         return "\ufeff" + buf.getvalue()

@@ -130,6 +130,9 @@ class Gate:
             if action == "submit":
                 require(not g["started"] and revision > g.get("revision", 0), "不能覆盖已执行的计划")
                 g.update(plan=plan, approved=False, revision=revision)
+            elif action == "start" and g["started"] and g["approved"] and plan == g["plan"] and revision == g["revision"]:
+                # A reply can be lost between remote commit and source acknowledgement.
+                return g
             else:
                 require(plan == g["plan"] and revision == g["revision"] and not g["started"],
                         "计划已变更或执行，请重新核对")

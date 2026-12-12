@@ -122,6 +122,32 @@ class ServiceTests(unittest.TestCase):
             if item.is_file():
                 self.assertNotIn(secret.encode(), item.read_bytes())
 
+    def test_repeated_fresh_challenges_preserve_distinct_export_evidence(self):
+        job = self.pair()
+        token = self.current()["hash"]
+        self.lab.flow.approve(job, token, True)
+        self.lab.flow.confirm(job, token, True)
+        self.lab.flow.run(job)
+        self.lab.flow.enable(job, 3, token, True)
+        first = self.lab.flow.recheck(job, 3, True)
+        second = self.lab.flow.recheck(job, 3, True)
+        self.assertNotEqual(first["token"], second["token"])
+        exported = self.source("export", format="json")
+        checks = [e for e in json.loads(exported) if e["step"] == "recheck"]
+        self.assertEqual(len(checks), 2)
+        self.assertNotEqual(checks[0]["evidence"], checks[1]["evidence"])
+        self.assertEqual(checks[1]["target_instance"], self.dest)
+        self.assertEqual(checks[0]["source_host"], self.lab.src.id)
+        self.assertEqual(checks[0]["source_proxy"], 43)
+        self.assertEqual(checks[1]["target_site"], self.current()["rows"][0]["new_id"])
+        csv = self.source("export", format="csv")
+        self.assertTrue(csv.startswith("\ufeffseq,"))
+        for data in (csv, exported):
+            self.assertNotIn(first["token"], data)
+            self.assertNotIn(second["token"], data)
+            self.assertNotIn("/www/", data)
+            self.assertNotIn("b_example_com", data)
+
     def test_signed_completion_erases_key_before_process_exit(self):
         self.restriction()
         job = self.pair(key=secrets.token_hex(24), consent=True)
