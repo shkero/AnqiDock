@@ -144,6 +144,64 @@ async function endToEnd(browser) {
   await p.close();
   await target.close();
 }
+async function panelReadOnly(browser) {
+  const p=await browser.newPage({viewport:{width:1220,height:800}});
+  p.setDefaultTimeout(7500);
+  p.on("pageerror",e=>errors.push(e.message));
+  const calls=[];
+  const csrf="local-panel-fixture",notice="实机写入待解锁";
+  const sites=[{id:3,domain:"locked.example.cn",db:"tenant",root:"/www/wwwroot/tenant",
+    template:"default",hosts:["locked.example.cn"],checks:["ok","unknown","unknown","ok"],
+    eligible:false,protected:true,bad:true,issues:["子库读取无权限"],protect_reasons:["核对失败，禁止迁出"]}];
+  // Exercise the plugin entry without the simulator's data-role/session attributes.
+  await p.route("**/fixture-panel",route=>route.fulfill({
+    contentType:"text/html; charset=utf-8",
+    body:'<!doctype html><meta charset="utf-8">'+fs.readFileSync("anqidock/index.html","utf8")
+  }));
+  await p.route("**/plugin?*",async route=>{
+    const req=route.request(), form=new URLSearchParams(req.postData());
+    const op=form.get("op"),data=JSON.parse(form.get("payload"));
+    calls.push([op,data]);
+    assert.equal(req.method(),"POST");
+    assert.equal(req.headers()["x-anqidock"],"1");
+    if(op!=="bootstrap") assert.equal(req.headers()["x-anqidock-csrf"],csrf);
+    const instance={id:"verified",name:"anqi",port:8001,running:true,sites};
+    const content={mode:"panel",writable:false,notice,inspected:123,jobs:[],windows:[],
+      evidence:["未验证的面板记录 <b>原样文本</b>"],instances:op==="discover"?[instance]:[]};
+    if(op==="plan") {
+      assert.equal(data.path,"/www/wwwroot/demo");
+      assert.equal(data.port,8001);
+      content.rows=[{domain:"www.test.cn",scheme:"https",hosts:["test.cn","www.test.cn"],
+        db:"test_cn",dir:"test.cn",errors:[]}];
+    }
+    await route.fulfill({json:{ok:true,data:op==="bootstrap"?{csrf}:content}});
+  });
+  await p.goto(url+"/fixture-panel");
+  await waitText(p,"尚未确认 AnqiCMS 实例");
+  await click(p,"manual");
+  await p.fill("#ad-path","/www/wwwroot/demo");
+  await apply(p);
+  assert(await p.locator(".pick").isDisabled());
+  assert(await p.locator("#ad-all").isDisabled());
+  await click(p,"expand");
+  await waitText(p,"子库读取无权限");
+  assert.equal(await p.locator("[data-a=repair]").count(),0);
+  await click(p,"evidence");
+  await waitText(p,"<b>原样文本</b>");
+  await click(p,"close");
+  await click(p,"create");
+  await p.fill("#ad-domains","test.cn");
+  await apply(p);
+  await waitText(p,"核对建站清单");
+  assert.equal(await p.locator("[data-a=confirm]").count(),0);
+  await click(p,"close");
+  await click(p,"receive");
+  assert(await act(p,"issue").isDisabled());
+  assert.deepEqual(calls.map(entry=>entry[0]),["bootstrap","state","discover","plan"]);
+  assert.deepEqual(await saved(p),[0,0]);
+  await p.close();
+}
+
 async function layout(browser) {
   const p=await browser.newPage({viewport:{width:1280,height:820}});
   p.on("pageerror",e=>errors.push(e.message));
@@ -217,6 +275,8 @@ async function layout(browser) {
   try {
     await endToEnd(browser);
     console.log("Revocation, new code, rename, two-host reapproval, browser close, cutover, retirement and creation passed");
+    await panelReadOnly(browser);
+    console.log("Read-only panel bridge, CSRF, discovery evidence, unknown database, locked actions passed");
     await layout(browser);
     console.log("Single/multiple instances, 3/14/15/20 site layouts and narrow screens passed");
     assert.deepEqual(errors,[]);
