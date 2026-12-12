@@ -127,6 +127,18 @@ async function endToEnd(browser) {
   await click(p,"history");
   await waitText(p,"已清源");
   await click(p,"close");
+  for (const fmt of ["json","csv"]) {
+    const [file]=await Promise.all([p.waitForEvent("download"),click(p,fmt)]);
+    assert.equal(file.suggestedFilename(),"anqidock-audit."+fmt);
+    const exportText=fs.readFileSync(await file.path(),"utf8");
+    if (fmt==="csv") assert(exportText.startsWith("\ufeffseq,ts,job,"));
+    else {
+      const rows=JSON.parse(exportText);
+      assert(rows.some(r=>r.step==="remove_dir" && r.phase==="verified" && r.target_site));
+    }
+    assert(![code,nextCode,"/www/wwwroot/","password","token_secret","SELECT "].some(s=>exportText.includes(s)));
+    await file.delete();
+  }
   await click(p,"sites");await ready(p);
   assert.equal(await p.locator(".grid.data").count(),25);
   await p.locator(".grid.data").first().click();
@@ -274,7 +286,7 @@ async function layout(browser) {
   const browser=await chromium.launch();
   try {
     await endToEnd(browser);
-    console.log("Revocation, new code, rename, two-host reapproval, browser close, cutover, retirement and creation passed");
+    console.log("Revocation, new code, rename, two-host reapproval, browser close, cutover, retirement, audit downloads and creation passed");
     await panelReadOnly(browser);
     console.log("Read-only panel bridge, CSRF, discovery evidence, unknown database, locked actions passed");
     await layout(browser);

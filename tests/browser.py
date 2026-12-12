@@ -20,13 +20,6 @@ def main():
                 try:
                     env = os.environ.copy()
                     env["LAB_URL"] = "http://127.0.0.1:" + str(server.server_port)
-                    env["NODE_PATH"] = env.get(
-                        "NODE_PATH",
-                        str(
-                            Path.home()
-                            / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
-                        ),
-                    )
                     subprocess.run(["node", "tests/ui.cjs"], env=env, check=True, timeout=150)
                 finally:
                     server.shutdown()
