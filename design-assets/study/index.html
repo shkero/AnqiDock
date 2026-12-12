@@ -93,7 +93,7 @@ main{padding:0 24px}
 .micro .bad{background:#d05a2f}
 .micro .unknown{background:#bec5d1}
 .detail{padding:15px 20px 17px 53px;background:#fafbfc;box-shadow:inset 0 -1px var(--line);display:flex;flex-direction:column;gap:12px}
-.detailgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px}
+.detailgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 24px}
 .kv{display:flex;align-items:center;gap:12px;min-width:0;overflow-wrap:anywhere}
 .kv>span:first-child{flex:none;min-width:65px;color:var(--sub);font-size:12px}
 .copy{width:26px;height:24px}
@@ -108,6 +108,7 @@ aside .kv>span:first-child{width:100%}
 footer{min-height:54px;flex:none;font-size:12px;color:var(--sub);position:relative}
 footer .line{gap:13px}
 .dock{background:var(--ink);color:white;padding:5px 8px 5px 17px;display:flex;align-items:center;gap:11px;border-radius:25px;box-shadow:0 4px 12px #23262c21;font-size:13px}
+.dock button:not(.plain){color:var(--ink)}
 .dock .plain{color:#dce0e5}
 .dock button:hover{color:var(--ink)}
 .dock button{height:29px;border-radius:16px;font-size:12px}
@@ -124,10 +125,12 @@ dialog::backdrop{background:#19243659}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:15px}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .field>span,.label{font-weight:600}
+.map.single{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.single .field:before{content:attr(data-label);color:var(--sub)}
 #source{width:100%;display:block;resize:vertical;line-height:1.55;margin:8px 0 12px}
 textarea#source{min-height:68px}
 .map{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1.38fr) minmax(0,1fr) minmax(0,1fr) 92px 26px;gap:9px;align-items:center;border-bottom:1px solid var(--line);padding:9px 0;font-size:12px;min-height:49px}
-.map.h{min-height:34px;color:var(--sub);padding:6px 0;margin-top:13px;background:var(--soft);border-top:1px solid var(--line)}
+.map.h{position:sticky;top:-20px;z-index:1;min-height:34px;color:var(--sub);padding:6px 0;margin-top:13px;background:var(--soft);border-top:1px solid var(--line)}
 .map input,.map select{width:100%;height:31px;padding:5px 7px;font-size:12px}
 .map select{padding:1px 4px;width:72px;height:23px}
 .map .bad{font-size:12px}
@@ -168,7 +171,7 @@ textarea#source{min-height:68px}
  main{padding:0 9px}
  .lab{padding:0 9px;gap:4px}
  .lab .line{gap:4px}
- .lab span,.lab b{display:none}
+ .lab span{display:none}
  .grid,.grid.bars,.stage:has(aside) .grid{grid-template-columns:34px minmax(0,1fr) 122px 104px}
  .path,.db,.micro{display:none}
  .detailgrid,.fields,.board{grid-template-columns:1fr}
@@ -190,7 +193,7 @@ textarea#source{min-height:68px}
 }
 @media(max-width:520px){
  nav{gap:5px}nav button{font-size:12px}nav svg,.brand svg{display:none}
- .brand{font-size:14px}
+ .brand{font-size:14px}.lab .line{gap:1px}.lab button{font-size:11px}.lab svg{display:none}
  .grid,.grid.bars,.stage:has(aside) .grid{grid-template-columns:26px minmax(0,1fr) 99px 83px;font-size:12px;gap:3px}
  .state{gap:2px}.state svg,.end svg{display:none}
  .focusaction{padding:0 3px}
@@ -205,7 +208,7 @@ textarea#source{min-height:68px}
 <body>
 <svg width="0" height="0" style="position:absolute;width:0;height:0" aria-hidden="true" aria-hidden="true"><defs><g id="ad-icon-logo"><path d="M2 18 10.5 6c2-2.9 5.2-2.5 6.6.2l2.3 4.2c1.5 2.8 4.6 3 6.5.4L32 2" stroke-width="3.8"/></g><g id="ad-icon-search"><circle cx="10.5" cy="10.5" r="6.7"/><path d="m15.6 15.6 5.2 5.2"/></g><g id="ad-icon-sites"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 9v11"/></g><g id="ad-icon-transfer"><path d="M3 7h17m-4-4 4 4-4 4m5 6H4m4-4-4 4 4 4"/></g><g id="ad-icon-receive"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></g><g id="ad-icon-ok"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5 5.5-6"/></g><g id="ad-icon-tick"><path d="m5 12 4.4 4.4L19.5 6.5"/></g><g id="ad-icon-warn"><path d="M10.3 4.5a2 2 0 0 1 3.4 0l8 13.6a1.8 1.8 0 0 1-1.5 2.7H3.8a1.8 1.8 0 0 1-1.5-2.7zM12 9v5m0 3h.01"/></g><g id="ad-icon-clock"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g><g id="ad-icon-arrow"><path d="M3 12h17m-6-6 6 6-6 6"/></g><g id="ad-icon-out"><path d="M6 18 18 6H7m11 0v11"/></g><g id="ad-icon-down"><path d="m6 9 6 6 6-6"/></g><g id="ad-icon-right"><path d="m9 6 6 6-6 6"/></g><g id="ad-icon-back"><path d="M20 12H4m7 7-7-7 7-7"/></g><g id="ad-icon-refresh"><path d="M20 10a8.5 8.5 0 0 0-14.3-4L3 9m0-5v5h5m-4 5a8.5 8.5 0 0 0 14.3 4l2.7-3m0 5v-5h-5"/></g><g id="ad-icon-plus"><path d="M12 4v16M4 12h16"/></g><g id="ad-icon-stack"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></g><g id="ad-icon-link"><path d="m10 13 4-4M9.4 7.4l2.4-2.6a5.1 5.1 0 1 1 7.3 7.1l-3 3.1M14.6 16.5 12 19a5 5 0 0 1-7.1-7.1L8 8.8"/></g><g id="ad-icon-lock"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></g><g id="ad-icon-db"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 4 16 4 16 0v-13M4 12c0 4 16 4 16 0"/></g><g id="ad-icon-run"><circle cx="12" cy="12" r="9" stroke-dasharray="12 3 5 4 18 7"/><path d="m10 9 5 3-5 3z"/></g><g id="ad-icon-close"><path d="M6 6l12 12M18 6 6 18"/></g><g id="ad-icon-key"><path d="M13 14a6 6 0 1 0-3-3l-7 7v3h4v-3h3v-2zM16 8h.1"/></g><g id="ad-icon-pin"><path d="m8 4 8 0m-7 0-1 8-3 3h14l-3-3-1-8m-3 11v6"/></g><g id="ad-icon-copy"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M14 5V3H4v12h1"/></g><g id="ad-icon-tune"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></g></defs></svg>
 <div id="frame">
-<div class="lab"><div class="line"><b>AnqiDock</b><span>交互原型 · 仅模拟数据</span></div><div class="line" id="bench"></div></div>
+<div class="lab"><div class="line"><b>交互原型</b><span>仅模拟数据</span></div><div class="line" id="bench"></div></div>
 <div id="app"></div><div id="toast" role="status" hidden></div>
 </div>
 <dialog id="modal" aria-labelledby="title"></dialog>
@@ -234,6 +237,7 @@ const variants={
  status:['巡检项','text 简洁状态','bars 四段微条'],
  actions:['下一步','direct 直接显示','inside 展开后显示'],
  refresh:['返回插件','auto 自动检测','manual 手动巡检'],
+ select:['启用选择','review 独立核对窗','row 待办内勾选'],
  filter:['未完成站点','todo 独立待办筛选','mixed 混合列表'],
  conflict:['冲突处理','inline 原格修改','dialog 独立修复窗口'],
  diff:['地址提示','pair 并列差异','message 简短提示'],
@@ -249,21 +253,23 @@ const samples=['shanyu.cn','muyu.com.cn','qinglan.cn','suchen.com','yunwei.cn','
 const states={
  fault:['反代端口错误','bad','warn'],unknown:['未知','muted','clock'],wait:['待导入','blue','clock'],diff:['地址不符','bad','warn'],ready:['待启用','blue','ok'],cut:['待切流','blue','transfer'],ok:['正常','ok','tick'],partial:['待导入','blue','clock'],failed:['验站未通过','bad','warn']
 };
+let anchor,adjusted,draftId,editsAwaiting,reviewBatch;
 let rows,filter,query,opened,page,picks,enableSet,topPos,serial,job,sim,review,plans,draft,dirty,checkedAt,previewCalls,editing,building,readCount;
 const pending=r=>['wait','partial','diff','ready','failed'].includes(r.state);
 const canMove=r=>r.state==='ok'&&!r.lock&&!job?.ids.includes(r.id);
 const finding=id=>rows.find(x=>x.id===Number(id));
 const todo=()=>filter==='todo';
-const pickset=()=>todo()?enableSet:picks;
-const canPick=r=>cfg.mode!=='read'&&(todo()?r.state==='ready':canMove(r));
+const enableMode=()=>todo()&&cfg.select==='row';
+const pickset=()=>enableMode()?enableSet:picks;
+const canPick=r=>cfg.mode!=='read'&&(enableMode()?r.state==='ready':canMove(r));
 const stateName=r=>job?.ids.includes(r.id)&&r.state==='ok'?'迁移中':states[r.state][0];
-const why=r=>cfg.mode==='read'?'当前仅支持预览':todo()?'检查通过后可选中启用':r.lock|| (pending(r)?'启用后可迁出':r.state==='unknown'?'数据库读取超时，暂不能迁出':r.state==='fault'?'反代端口错误，暂不能迁出':'已有迁移任务');
+const why=r=>cfg.mode==='read'?'当前仅支持预览':enableMode()?'检查通过后可选中启用':r.lock|| (pending(r)?'启用后可迁出':r.state==='unknown'?'数据库读取超时，暂不能迁出':r.state==='fault'?'反代端口错误，暂不能迁出':'已有迁移任务');
 function reset(config={}){
  Object.assign(cfg,opts,config);
  rows=samples.map((root,i)=>({id:i+2,host:'www.'+root,url:'https://www.'+root,hosts:[root,'www.'+root],root:'/www/wwwroot/'+root,
   db:root.replaceAll('.','_'),state:['fault','unknown','wait','diff','ready','ready','cut'][i]||'ok',
   lock:i===7?'目录含 data/backup/，迁出前需核对备份。':'',actual:i===3?'http://demo.example.com':'',extra:i===0,proxy:i+25}));
- page='sites';filter='all';query='';opened=0;picks=new Set();enableSet=new Set();topPos=0;serial=30;sim=new Map();checkedAt='14:28';job=null;readCount=0;previewCalls=0;building=false;
+ anchor=adjusted=null;page='sites';filter='all';query='';opened=0;picks=new Set();enableSet=new Set();topPos=0;serial=30;sim=new Map();checkedAt='14:28';job=null;readCount=0;previewCalls=0;building=false;
  clearTimeout(previewTimer);if(fixer.open)fixer.close();if(modal.open)modal.close();$('#toast').hidden=true;render()
 }
 function nav(){
@@ -283,13 +289,13 @@ function detail(r){
  if(r.state==='fault')reason='<div class="error">反代指向 :8009，应为 :8001。请在宝塔核对上游端口。<br>缺少 template/default/，请核对模板目录。</div>';
  if(r.state==='unknown')reason='<div class="note">数据库读取超时。请检查连接和账号权限后重试。</div>';
  if(r.state==='diff')reason=cfg.diff==='pair'?`<div class="error stack">${pair('目标地址',r.url)}${pair('库内地址',r.actual)}<span>地址不一致，已暂停启用。请在外部核对后重新检查。</span></div>`:`<div class="error">地址不一致，已暂停启用。${btn('difference','查看差异','link',r.id)}</div>`;
- if(r.state==='wait')reason='<p>待放入网站文件，待导入 SQL。</p>';
+ if(r.state==='wait')reason='';
  if(r.state==='partial')reason='<p>已检测到网站文件，数据库还没有业务表。</p>';
  if(r.state==='ready')reason='<p>文件和业务表已检测到，站点地址一致。反代仍停用。</p>';
  if(r.state==='failed')reason='<div class="error">首页命中主站，反代仍停用。请核对绑定域名和 Host。</div>';
  if(r.lock)reason=`<p class="line">${ico('lock')}${r.lock}</p>`;
- const checks=checklist(r).map((s,i)=>labels[i]+' '+s).join('　');
- return `${reason}<div class="detailgrid">${pair('网站目录',r.root,true)}${pair('数据库',r.db,true)}${pair('绑定域名',r.hosts.join('、'))}${pair('反代 Host',r.host)}</div><div class="between"><small>${checks}</small><div class="right">${primary(r,true)}</div></div>`;
+ const checks=pending(r)?(r.state==='wait'?'文件和 SQL 待导入　·　反代停用':'反代停用'):checklist(r).map((s,i)=>labels[i]+' '+s).join('　');
+ return `${reason}<div class="detailgrid">${pair('网站目录',r.root,true)}${pair('数据库',r.db,true)}${pair('绑定域名',r.hosts.join('、'))}${pair('反代 Host',r.host)}</div><div class="between"><small>${r.state==='ready'?'':checks}</small><div class="right">${primary(r,true)}</div></div>`;
 }
 function primary(r,inside=false){
  const cls=inside?'':'link';
@@ -311,7 +317,7 @@ function primary(r,inside=false){
 const grid=()=>cfg.status==='bars'?'grid bars':'grid';
 function row(r){
  const on=opened===r.id,allowed=canPick(r),picked=pickset().has(r.id);
- const check=allowed?`<input type="checkbox" data-pick="${r.id}" aria-label="选择${todo()?'启用':'迁出'} ${esc(r.host)}" ${picked?'checked':''}>`:btn('more',ico('lock'),'plain',r.id,`aria-label="${esc(why(r))}，查看${esc(r.host)}" title="${esc(why(r))}"`);
+ const check=allowed?`<input type="checkbox" data-pick="${r.id}" aria-label="选择${enableMode()?'启用':'迁出'} ${esc(r.host)}" ${picked?'checked':''}>`:btn('more',ico('lock'),'plain',r.id,`aria-label="${esc(why(r))}，查看${esc(r.host)}" title="${esc(why(r))}"`);
  const micro=checklist(r).map((t,i)=>`<i title="${labels[i]} ${t}" class="${['端口错误','缺少模板','地址不符'].includes(t)?'bad':['正常','已登记','已导入'].includes(t)?'ok':'unknown'}"></i>`).join('');
  return `<div class="${grid()} row ${on?'active':''}" data-row="${r.id}" data-mark="${picked}">
  <span class="pick">${check}</span>${btn('more',esc(r.host),'plain name clip',r.id,`aria-expanded="${on}" title="${esc(r.host)}"`)}
@@ -325,14 +331,16 @@ function local(){
  const filters=fs.map(([k,t])=>btn('filter',t+` <span>${rows.filter(r=>match(r,k)).length}</span>`,k==='fault'?'bad':'',k,`aria-pressed="${filter===k}"`)).join('');
  const items=visible(), selected=pickset(), can=items.filter(canPick);
  const outside=selected.size-items.filter(r=>selected.has(r.id)).length;
- const hiddenSet=todo()?picks:enableSet;
- const dock=selected.size?`<div class="dock">${todo()?'待启用':'待迁出'} ${selected.size} 站${outside?`<span>筛选外 ${outside} 站</span>`:''}${btn('clear','取消选择','plain')}${btn(todo()?'batch':'move',todo()?'检查并启用':'迁出所选')}</div>`:'';
+ const hiddenSet=enableMode()?picks:enableSet;
+ const ready=items.filter(r=>r.state==='ready');
+ const allowBatch=(cfg.select==='review'||cfg.filter==='mixed')&&cfg.mode!=='read'&&ready.length>=2;
+ const dock=selected.size?`<div class="dock">${enableMode()?'待启用':'待迁出'} ${selected.size} 站${outside?`<span>筛选外 ${outside} 站</span>`:''}${btn('clear','取消选择','plain')}${btn(enableMode()?'batch':'move',enableMode()?'检查并启用':'迁出所选')}</div>`:'';
  const aside=opened&&cfg.detail==='drawer'&&finding(opened)?`<aside class="panel stack" data-detail="${opened}"><div class="between"><h3 class="wrap">${esc(finding(opened).host)}</h3>${btn('collapse',ico('close'),'plain','','aria-label="关闭详情"')}</div>${detail(finding(opened))}</aside>`:'';
  return `<div class="between tools"><div class="line filters">${filters}</div><div class="right">
  ${query?`<small>匹配 ${items.length} 站</small>`:''}<label class="search">${ico('search')}<input type="search" id="query" placeholder="域名或数据库" aria-label="搜索域名或数据库" value="${esc(query)}"></label>
- ${btn('refresh',ico('refresh')+'巡检')}${btn('new',ico('plus')+(cfg.mode==='read'?'预览建站':'新建分站'),'primary')}</div></div>
- ${todo()?`<div class="between" style="margin-bottom:10px"><p>${can.length} 站可启用　·　${items.length-can.length} 站待处理</p>${hiddenSet.size?btn('backset',`返回迁出选择（${hiddenSet.size}）`,'link'):''}</div>`:''}
- <div class="stage"><div class="list"><div class="${grid()} head"><label class="pick"><input type="checkbox" id="all" aria-label="全选当前可${todo()?'启用':'迁出'}的站点" ${dis(!can.length)} ${can.length&&can.every(r=>selected.has(r.id))?'checked':''}></label>
+ ${allowBatch?btn('reviewbatch','批量启用 '+ready.length,'blue','','title="核对当前结果中可启用的站点"'):''}${btn('refresh',ico('refresh')+'巡检')}${btn('new',ico('plus')+(cfg.mode==='read'?'预览建站':'新建分站'),'primary')}</div></div>
+ ${todo()?`<div class="between" style="margin-bottom:10px"><p>${ready.length} 站可启用　·　${items.length-ready.length} 站待处理</p>${hiddenSet.size?btn('backset',`返回迁出选择（${hiddenSet.size}）`,'link'):''}</div>`:''}
+ <div class="stage"><div class="list"><div class="${grid()} head"><label class="pick"><input type="checkbox" id="all" aria-label="全选当前可${enableMode()?'启用':'迁出'}的站点" ${dis(!can.length)} ${can.length&&can.every(r=>selected.has(r.id))?'checked':''}></label>
  <span>站点域名</span><span class="db">数据库</span><span class="path">网站目录</span>${cfg.status==='bars'?'<div class="micro">'+labels.map(t=>'<span>'+t+'</span>').join('')+'</div>':''}
  <span>状态</span><span class="end">操作</span></div>
  <div class="rows" tabindex="0" aria-label="站点列表">${items.map(row).join('')||`<div class="empty"><p>${todo()&&!query?'当前没有待办':'没有匹配的站点'}</p>${btn('resetFilter','显示全部')}</div>`}</div></div>${aside}</div>
@@ -354,13 +362,16 @@ function focusRow(id){return '[data-row="'+id+'"] .name'}
 function show(id,force=false){
  const r=finding(id);if(!r)return;
  if(cfg.detail==='center'){pop(esc(r.host),`<div data-detail="${id}" class="stack">${detail(r)}</div>`);return}
- remember();opened=opened===r.id&&!force?0:r.id;render(focusRow(id));
+ remember();
+ const closing=opened===r.id&&!force;
+ if(closing&&adjusted!==null&&Math.abs(topPos-adjusted)<2)topPos=anchor;
+ anchor=topPos;adjusted=null;opened=closing?0:r.id;render(focusRow(id));
  const section=$('.detail');
- if(section){const s=$('.rows'),overflow=section.getBoundingClientRect().bottom-s.getBoundingClientRect().bottom;if(overflow>0)s.scrollTop+=overflow}
+ if(section){const s=$('.rows'),overflow=section.getBoundingClientRect().bottom-s.getBoundingClientRect().bottom;if(overflow>0){s.scrollTop+=overflow;adjusted=s.scrollTop}}
 }
 
 function create(){
- building=true;draft='';dirty=new Map();plans=[];editing=cfg.input==='multi';
+ building=true;draft='';draftId=0;dirty=new Map();plans=[];editsAwaiting=[];editing=cfg.input==='multi';
  openBuilder();
 }
 function openBuilder(){
@@ -401,11 +412,22 @@ function checkPlans(){
 }
 const sourceLines=()=>draft.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
 function plan(){
- previewCalls++;plans=sourceLines().map((raw,i)=>{
-  try{const r=domain(raw);return {...r,...dirty.get(r.key),i}}
-  catch{return {i}}
- });
- checkPlans();drawPlans();
+ const lines=sourceLines();if(lines.length)previewCalls++;
+ const prev=[...plans,...editsAwaiting],free=new Set(prev);
+ const next=lines.map((raw,i)=>{try{return {...domain(raw),i}}catch{return {i}}});
+ const attach=(r,prior)=>{r.uid=prior.uid;free.delete(prior);Object.assign(r,dirty.get(r.uid))};
+ for(const r of next){
+  if(!r.key)continue;
+  const old=prev.find(p=>free.has(p)&&p.key===r.key);
+  if(old)attach(r,old)
+ }
+ const fresh=next.filter(r=>!r.uid);
+ if(fresh.length===1&&free.size===1&&fresh[0].key&&next.every(r=>r.key)&&new Set(next.map(r=>r.key)).size===next.length){
+  const old=[...free][0];if(plans.includes(old)&&lines.length===plans.length)attach(fresh[0],old);
+ }
+ for(const r of next)if(!r.uid)r.uid=++draftId;
+ editsAwaiting=[...free].filter(p=>dirty.has(p.uid));
+ plans=next;checkPlans();drawPlans();
 }
 const planFields={hosts:'绑定域名',db:'库名与账号',dir:'目录名'};
 function cell(r,k){
@@ -418,17 +440,18 @@ function outcome(r){
 }
 function drawPlans(){
  const heads='<div class="map h"><span>站点地址</span><span>绑定域名</span><span>库名与账号</span><span>目录名</span><span>检查结果</span></div>';
- const body=plans.map(r=>`<div class="map" data-plan="${r.i}">${!r.key?`<div style="grid-column:span 5" class="bad">第 ${r.i+1} 行 · 请核对完整域名和后缀</div>`:`<div class="stack" style="gap:3px"><b class="wrap">${esc(r.key)}</b><select aria-label="第 ${r.i+1} 行协议" data-index="${r.i}" data-field="scheme"><option ${r.scheme==='https'?'selected':''}>https</option><option ${r.scheme==='http'?'selected':''}>http</option></select></div>${Object.keys(planFields).map(k=>cell(r,k)).join('')}<div class="result">${outcome(r)}</div>`}${btn('remove',ico('close'),'plain',r.i,`aria-label="移除第 ${r.i+1} 行"`)}</div>`).join('');
- $('#results').innerHTML=plans.length?heads+body:'<div class="empty muted">输入域名后显示建站清单</div>';
+ const body=plans.map(r=>`<div class="map ${!editing?'single':''}" data-plan="${r.i}">${!r.key?`<div style="grid-column:span 5" class="bad">第 ${r.i+1} 行 · 请核对完整域名和后缀</div>`:`<div class="stack" style="gap:3px"><b class="wrap">${esc(r.key)}</b><select aria-label="第 ${r.i+1} 行协议" data-index="${r.i}" data-field="scheme"><option ${r.scheme==='https'?'selected':''}>https</option><option ${r.scheme==='http'?'selected':''}>http</option></select></div>${Object.keys(planFields).map(k=>cell(r,k)).join('')}<div class="result">${outcome(r)}</div>`}${btn('remove',ico('close'),'plain',r.i,`aria-label="移除第 ${r.i+1} 行"`)}</div>`).join('');
+ $('#results').innerHTML=plans.length?(editing?heads:'')+body:'<div class="empty muted">输入域名后显示建站清单</div>';
+ if(editsAwaiting.length)$('#results').insertAdjacentHTML('beforeend',`<div class="error">未匹配的手改项　${editsAwaiting.map(r=>esc(r.key)+' · '+esc(Object.values(dirty.get(r.uid)).join(' / '))).join('、')}　${btn('abandon','放弃这些修改','mini')}</div>`);
  if(cfg.preview==='auto'||!$('#source'))buttons();
 }
 function buttons(){
  const problems=plans.filter(r=>Object.keys(r.errors).length).length,count=plans.length;
  $('#side').innerHTML=cfg.mode==='read'?'仅预览 · 账号和全机占用未核对':count>100?'每批最多 100 站':problems?`<span class="bad">${problems} 行需修改</span>`:count?'将创建空库、账号、目录和停用的反代':'';
- $('.dfoot .right').innerHTML=btn($('#source')?'close':'prev',$('#source')?(cfg.mode==='read'?'关闭':'取消'):'返回编辑')+(cfg.mode==='read'?'':btn('build',count>1?`创建 ${count} 个分站`:'创建分站','primary','',dis(!count||count>100||problems)));
+ $('.dfoot .right').innerHTML=btn($('#source')?'close':'prev',$('#source')?(cfg.mode==='read'?'关闭':'取消'):'返回编辑')+(cfg.mode==='read'?'':btn('build',count>1?`创建 ${count} 个分站`:'创建分站','primary','',dis(!count||count>100||problems||editsAwaiting.length)));
 }
 function changeCell(i,k,value){
- const r=plans[i];r[k]=value;dirty.set(r.key,{...dirty.get(r.key),[k]:value});
+ const r=plans[i];r[k]=value;dirty.set(r.uid,{...dirty.get(r.uid),[k]:value});
 }
 function recalc(){
  clearTimeout(previewTimer);if($('[data-act=build]'))$('[data-act=build]').disabled=true;
@@ -449,7 +472,7 @@ function recalc(){
 }
 function build(){
  if(!building||cfg.mode==='read')return;
- checkPlans();if(!plans.length||plans.length>100||plans.some(r=>Object.keys(r.errors).length))return;
+ checkPlans();if(editsAwaiting.length||!plans.length||plans.length>100||plans.some(r=>Object.keys(r.errors).length))return;
  const add=plans.map(r=>({id:++serial,db:r.db,root:'/www/wwwroot/'+r.dir,host:r.key,url:r.scheme+'://'+r.key,hosts:r.hosts.toLowerCase().split(/[,，\s]+/),state:'wait',proxy:serial+30}));
  rows.splice(rows.findIndex(r=>!['fault','unknown'].includes(r.state)),0,...add);
  building=false;modal.close();filter=cfg.filter==='todo'?'todo':'all';query='';topPos=0;opened=0;render();show(add[0].id,true)
@@ -473,7 +496,7 @@ function detect(id=0){
  return changed;
 }
 function refresh(id=0,auto=false){
- if(auto&&(modal.open||page!=='sites'||!sim.size))return;
+ if(auto&&(cfg.refresh==='manual'||modal.open||page!=='sites'||!sim.size))return;
  const focus=document.activeElement,caret=focus.id==='query'?focus.selectionStart:0;
  remember();const changed=detect(id);
  if(!auto&&!id)checkedAt='刚刚';
@@ -481,16 +504,19 @@ function refresh(id=0,auto=false){
  if(focus.id==='query')$('#query').setSelectionRange(caret,caret);
  if(!auto)toast(changed?'已更新 '+changed+' 站':id?'检查完成，状态未变':'巡检完成');
 }
-function verify(ids){
+function verify(ids,batch=false){
+ reviewBatch=batch;
  if(cfg.mode==='read'||!ids.length)return;
- ids.forEach(id=>detect(id));review=ids.map(finding).filter(Boolean);
+ ids.forEach(id=>{if(sim.has(id))detect(id)});review=ids.map(finding).filter(Boolean);
  const good=review.filter(r=>r.state==='ready'),skipped=review.length-good.length;
- const content=`<div class="stack">${review.map(r=>`<div class="between"><div class="wrap"><b>${esc(r.url)}</b><p>${esc(r.db)}　·　${esc(r.root)}</p></div>${fmtState(r)}</div>`).join('')}
+ const content=`<div class="stack">${review.map(r=>`<div class="between">${batch?`<input type="checkbox" checked data-review="${r.id}" aria-label="启用 ${esc(r.host)}">`:''}<div class="wrap" style="flex:1"><b>${esc(r.url)}</b><p>${esc(r.db)}　·　${esc(r.root)}</p></div>${fmtState(r)}</div>`).join('')}
  ${skipped?`<div class="error">${skipped} 站未通过，请返回核对后重新选择。</div>`:''}
  <div class="note">将刷新 anqicms (:8001) 的路由，可能短暂影响同实例其他站点。验站通过后开放反代。</div></div>`;
- pop('核对启用范围',content,btn('activate','启用 '+good.length+' 站','primary','',dis(skipped||!good.length)),false,'已核对文件、业务表和地址');
+ pop('核对启用范围',content,btn('activate','启用 '+good.length+' 站','primary','',dis(skipped||!good.length)),false,batch?'仅含当前结果中的待启用站点':'已核对文件、业务表和地址');
 }
 function activate(){
+ if(reviewBatch)review=review.filter(r=>$('[data-review="'+r.id+'"]')?.checked);
+ if(!review?.length)return;
  if(cfg.mode==='read'||!review||review.some(r=>r.state!=='ready'||sim.has(r.id)))return;
  const fail=review.filter(r=>r.fail);
  for(const r of review){r.state=r.fail?'failed':'ok';enableSet.delete(r.id)}
@@ -554,12 +580,14 @@ async function act(a,id,b){
  case 'default':reset();break;
  case 'close':closeModal();break;
  case 'new':create();break;
- case 'multi':editing=true;openBuilder();break;
- case 'sample':editing=true;draft='liulan.com.cn\nhuamu.cn\nshop.qiushan.cn';openBuilder();break;
- case 'next':pop('核对建站清单','<div id="results"></div>','',true);plan();break;
+ case 'multi':clearTimeout(previewTimer);editing=true;openBuilder();break;
+ case 'sample':clearTimeout(previewTimer);editing=true;draft='liulan.com.cn\nhuamu.cn\nshop.qiushan.cn';openBuilder();break;
+ case 'next':clearTimeout(previewTimer);pop('核对建站清单','<div id="results"></div>','',true);plan();break;
  case 'prev':openBuilder();break;
+ case 'abandon':for(const r of editsAwaiting)dirty.delete(r.uid);editsAwaiting=[];drawPlans();break;
  case 'remove':{
-  const lines=sourceLines();lines.splice(n,1);draft=lines.join('\n');if($('#source'))$('#source').value=draft;plan();break
+  dirty.delete(plans[n].uid);
+  clearTimeout(previewTimer);const lines=sourceLines();lines.splice(n,1);draft=lines.join('\n');if($('#source'))$('#source').value=draft;plan();break
  }
  case 'repair':{
   const r=plans[n];
@@ -567,7 +595,7 @@ async function act(a,id,b){
   fixer.showModal();break
  }
  case 'dropfix':fixer.close();break;
- case 'applyfix':for(const f of $$('[data-fix]'))changeCell(n,f.dataset.fix,f.value);fixer.close();checkPlans();drawPlans();break;
+ case 'applyfix':for(const f of $$('[data-fix]'))changeCell(n,f.dataset.fix,f.value);fixer.close();previewCalls++;checkPlans();drawPlans();break;
  case 'build':build();break;
  case 'outside':outside();break;
  case 'return':for(const f of $$('[data-sim]'))if(f.value!=='keep')sim.set(Number(f.dataset.sim),f.value);modal.close();refresh(0,true);break;
@@ -575,6 +603,7 @@ async function act(a,id,b){
  case 'refresh':refresh();break;
  case 'inspect':if(modal.open)modal.close();refresh(n);show(n,true);break;
  case 'enable':verify([n]);break;
+ case 'reviewbatch':verify(visible().filter(r=>r.state==='ready').map(r=>r.id),true);break;
  case 'batch':verify([...enableSet]);break;
  case 'activate':activate();break;
  case 'clear':remember();pickset().clear();render();break;
@@ -609,6 +638,10 @@ document.addEventListener('click',e=>{
  const row=e.target.closest('[data-row]');if(row&&!e.target.closest('.pick'))show(Number(row.dataset.row))
 });
 document.addEventListener('change',e=>{
+ if(e.target.hasAttribute('data-review')){
+  const count=$$('[data-review]:checked').length;
+  const go=$('[data-act=activate]');go.disabled=!count||review.some(r=>r.state!=='ready');go.textContent='启用 '+count+' 站'
+ }
  if(['stop','dns'].includes(e.target.id))$('.dfoot .primary').disabled=!e.target.checked
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(0,true)});

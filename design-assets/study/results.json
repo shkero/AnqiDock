@@ -1,5 +1,27 @@
 {
   "browser": "151.0.7922.34",
+  "baseline": {
+    "viewport": [
+      1297,
+      952
+    ],
+    "resetStyle": {
+      "left": 0,
+      "top": 0,
+      "width": 710,
+      "height": 364.296875,
+      "dx": -293,
+      "dy": -294
+    },
+    "centered": {
+      "left": 293.5,
+      "top": 293.84375,
+      "width": 710,
+      "height": 364.296875,
+      "dx": 0,
+      "dy": 0
+    }
+  },
   "viewport": [
     1200,
     900
@@ -38,7 +60,7 @@
       "reads": 0,
       "id": 20,
       "beforeScroll": 114,
-      "afterScroll": 218,
+      "afterScroll": 114,
       "afterFocus": "20"
     },
     {
@@ -151,9 +173,9 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
-      "checks": 2,
+      "checks": 1,
       "reads": 0,
       "focusAtPreview": "source"
     },
@@ -170,9 +192,9 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
-      "checks": 2,
+      "checks": 1,
       "reads": 0,
       "focusAtPreview": "source"
     },
@@ -189,9 +211,9 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
-      "checks": 2,
+      "checks": 1,
       "reads": 0,
       "focusAtPreview": "source"
     },
@@ -209,11 +231,33 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
-      "checks": 3,
+      "checks": 1,
       "reads": 0,
       "focusAtPreview": "source"
+    },
+    {
+      "task": "repeat-three",
+      "variant": "single-submissions",
+      "clicks": [
+        "new",
+        "build",
+        "new",
+        "build",
+        "new",
+        "build"
+      ],
+      "edits": 3,
+      "fullRows": 7,
+      "scroll": 0,
+      "firstId": "33",
+      "focus": "33",
+      "pathWidth": 298,
+      "panelHeight": 130,
+      "visible": true,
+      "checks": 3,
+      "reads": 0
     },
     {
       "task": "preview",
@@ -228,9 +272,9 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
-      "checks": 2,
+      "checks": 1,
       "reads": 0,
       "focusAtPreview": "source"
     },
@@ -248,7 +292,7 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
       "checks": 1,
       "reads": 0,
@@ -268,9 +312,9 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
-      "checks": 3,
+      "checks": 2,
       "reads": 0,
       "focusAfterFix": "INPUT"
     },
@@ -280,7 +324,7 @@
       "clicks": [
         "new",
         "repair",
-        "row",
+        "db",
         "applyfix",
         "build"
       ],
@@ -290,7 +334,7 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
       "checks": 2,
       "reads": 0,
@@ -350,7 +394,7 @@
       "panelHeight": 0,
       "visible": true,
       "checks": 0,
-      "reads": 1
+      "reads": 0
     },
     {
       "task": "activate",
@@ -369,7 +413,7 @@
       "panelHeight": 0,
       "visible": true,
       "checks": 0,
-      "reads": 1
+      "reads": 0
     },
     {
       "task": "return",
@@ -389,6 +433,7 @@
       "checks": 0,
       "reads": 1,
       "externalTriggers": 2,
+      "readsBeforeAction": 1,
       "untilLive": 4
     },
     {
@@ -408,14 +453,82 @@
       "panelHeight": 0,
       "visible": true,
       "checks": 0,
-      "reads": 2,
+      "reads": 1,
       "externalTriggers": 2,
+      "readsBeforeAction": 0,
       "untilLive": 5
     },
     {
       "task": "finish-ready",
       "variant": "todo",
       "clicks": [
+        "filter",
+        "reviewbatch",
+        "activate"
+      ],
+      "edits": 0,
+      "fullRows": 2,
+      "scroll": 0,
+      "firstId": "4",
+      "focus": "BODY",
+      "pathWidth": 298,
+      "panelHeight": 0,
+      "visible": true,
+      "checks": 0,
+      "reads": 0,
+      "itemsToScan": 4,
+      "ready": 2,
+      "initialFullRows": 4,
+      "reviews": 1
+    },
+    {
+      "task": "finish-ready",
+      "variant": "mixed",
+      "clicks": [
+        "reviewbatch",
+        "activate"
+      ],
+      "edits": 0,
+      "fullRows": 16,
+      "scroll": 0,
+      "firstId": "2",
+      "focus": "BODY",
+      "pathWidth": 298,
+      "panelHeight": 0,
+      "visible": true,
+      "checks": 0,
+      "reads": 0,
+      "itemsToScan": 26,
+      "ready": 2,
+      "initialFullRows": 16,
+      "reviews": 1
+    },
+    {
+      "task": "select-scope",
+      "variant": "review",
+      "clicks": [
+        "pick",
+        "filter",
+        "reviewbatch",
+        "activate"
+      ],
+      "edits": 0,
+      "fullRows": 2,
+      "scroll": 0,
+      "firstId": "4",
+      "focus": "BODY",
+      "pathWidth": 298,
+      "panelHeight": 0,
+      "visible": true,
+      "checks": 0,
+      "reads": 0,
+      "boxesInTodo": 0
+    },
+    {
+      "task": "select-scope",
+      "variant": "row",
+      "clicks": [
+        "pick",
         "filter",
         "all",
         "batch",
@@ -430,35 +543,8 @@
       "panelHeight": 0,
       "visible": true,
       "checks": 0,
-      "reads": 2,
-      "itemsToScan": 4,
-      "ready": 2,
-      "initialFullRows": 4,
-      "reviews": 1
-    },
-    {
-      "task": "finish-ready",
-      "variant": "mixed",
-      "clicks": [
-        "enable",
-        "activate",
-        "enable",
-        "activate"
-      ],
-      "edits": 0,
-      "fullRows": 16,
-      "scroll": 0,
-      "firstId": "2",
-      "focus": "BODY",
-      "pathWidth": 298,
-      "panelHeight": 0,
-      "visible": true,
-      "checks": 0,
-      "reads": 2,
-      "itemsToScan": 26,
-      "ready": 2,
-      "initialFullRows": 16,
-      "reviews": 2
+      "reads": 0,
+      "boxesInTodo": 2
     },
     {
       "task": "address",
@@ -508,9 +594,29 @@
       "firstId": "31",
       "focus": "31",
       "pathWidth": 298,
-      "panelHeight": 163,
+      "panelHeight": 130,
       "visible": true,
-      "checks": 2,
+      "checks": 1,
+      "reads": 0
+    },
+    {
+      "task": "new-pending",
+      "variant": "including-copies",
+      "clicks": [
+        "new",
+        "build",
+        "copy",
+        "copy"
+      ],
+      "edits": 1,
+      "fullRows": 5,
+      "scroll": 0,
+      "firstId": "31",
+      "focus": "copy",
+      "pathWidth": 298,
+      "panelHeight": 130,
+      "visible": true,
+      "checks": 1,
       "reads": 0
     },
     {
@@ -518,18 +624,13 @@
       "variant": "through-review",
       "clicks": [
         "pick",
-        "filter",
-        "all",
-        "filter",
-        "move",
-        "sites",
         "move",
         "pairing",
         "receive",
         "approve",
         "start"
       ],
-      "edits": 2,
+      "edits": 0,
       "fullRows": 0,
       "scroll": 0,
       "focus": "close",
@@ -586,7 +687,7 @@
     {
       "width": 800,
       "height": 540,
-      "fullRows": 7,
+      "fullRows": 6,
       "dx": 0,
       "dy": 0,
       "bodyScroll": 3166,
@@ -607,19 +708,29 @@
     }
   ],
   "guards": [
+    "original-dialog-isolated-reset",
     "row-height-38",
+    "restore-position-inline",
+    "restore-position-center",
+    "restore-position-drawer",
     "blocked-conflict-inline",
     "blocked-conflict-dialog",
     "two-causes-text",
     "two-causes-bars",
     "explicit-enable-direct",
     "explicit-enable-inside",
+    "before-refresh-auto",
     "return-no-enable-auto",
+    "before-refresh-manual",
     "return-no-enable-manual",
     "batch-scope-todo",
     "batch-scope-mixed",
+    "move-selection-independent-review",
+    "move-selection-independent-row",
     "both-urls-pair",
     "both-urls-message",
+    "copy-exact-directory",
+    "copy-exact-database",
     "partial-no-enable",
     "scheme-difference",
     "www-difference",
@@ -629,12 +740,20 @@
     "append-preserves-edit",
     "reorder-preserves-edit",
     "batch-duplicate-blocked",
+    "existing-domain-db-directory",
+    "normalized-collision-both-rows",
+    "rename-preserves-edit",
+    "ambiguous-edits-block-submit",
     "stale-preview-disabled",
     "no-readonly-write-entry",
     "no-mixed-enable",
     "outside-filter-count",
     "return-restores-move-context",
+    "dock-button-visible",
     "transfer-stops-at-preview",
+    "return-does-not-reorder-open-row",
+    "review-exclude-one",
+    "no-hidden-batch-selection",
     "handoff-does-not-remove",
     "center-fixed-actions-1200",
     "center-fixed-actions-1024",
