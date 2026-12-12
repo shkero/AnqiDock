@@ -223,8 +223,8 @@ def _create_anqi_instance_fs(
     inst_dir.mkdir(parents=True, exist_ok=True)
     if with_binary:
         bin_file = inst_dir / "anqicms"
-        # Write ELF header magic so platform-independent binary check succeeds.
-        bin_file.write_bytes(b"\x7fELF\x02\x01\x01\x00anqicms-stub-binary")
+        # Even a small program is larger than its identification header.
+        bin_file.write_bytes(b"\x7fELF\x02\x01\x01\x00anqicms-stub-binary".ljust(4096, b"\0"))
         try:
             os.chmod(bin_file, 0o755)
         except OSError:
@@ -353,6 +353,89 @@ class LiveDiscoveryTests(unittest.TestCase):
                 self.assertIsInstance(site["protected"], bool)
                 self.assertTrue(site["proxy_id"] is None or isinstance(site["proxy_id"], int))
                 self.assertIsInstance(site["parent"], int)
+
+    def test_go_binary_and_directory_resolve_to_one_panel_instance(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            inst = _create_anqi_instance_fs(root / "anqicms")
+            exe = inst / "anqicms"
+            with exe.open("r+b") as f:
+                f.truncate(84 * 1024 * 1024)
+            panel = make_fake_public({"sites": [
+                dict(id=2, name="panel-go", project_type="Go", path=str(exe)),
+                dict(id=3, name="duplicate", project_type="Go", path=str(inst)),
+            ]})
+            db = FakeMySQLRouter({"anqi_main": {"websites": []}})
+            probe = mock.Mock(return_value=(True, None, None))
+            opts = dict(allowed_roots=[str(root)], panel_module=panel, mysql_connect=db.connect,
+                        vhost_dir=None, probe_runtime=probe, machine_id="local")
+            ids = set()
+            for path in (None, str(inst), str(exe)):
+                res = live.discover(path, 8001, **opts)
+                self.assertEqual(len(res["instances"]), 1, res["evidence"])
+                item = res["instances"][0]
+                ids.add(item["id"])
+                self.assertEqual(item["name"], "panel-go")
+                self.assertEqual(item["panel_site_id"], 2)
+                self.assertEqual(item["path"], str(inst))
+                probe.assert_called_with(8001, str(exe))
+            self.assertEqual(len(ids), 1)
+            self.assertEqual(len(db.calls), 3)
+            self.assertFalse(live.discover(str(exe), 9000, **opts)["instances"])
+            self.assertEqual(len(db.calls), 3)
+
+    def test_binary_reads_only_prefix_and_config_still_requires_complete_read(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            inst = _create_anqi_instance_fs(Path(td).resolve() / "anqicms")
+            exe = inst / "anqicms"
+            for size in (64, 65, 8192):
+                with exe.open("r+b") as f:
+                    f.truncate(size)
+                with mock.patch.object(live.os, "read", wraps=os.read) as read:
+                    self.assertTrue(live._looks_like_anqi_executable(str(exe), str(inst)))
+                    read.assert_called_once_with(mock.ANY, 64)
+            with mock.patch.object(live.os, "read", wraps=os.read) as read:
+                state, data, _ = live._read_regular_file_bounded(str(inst / "config.json"), str(inst), max_bytes=64)
+                self.assertEqual((state, data), ("bad", None))
+                read.assert_not_called()
+
+    def test_rejected_program_paths_do_not_grant_parent_ownership(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            inst = _create_anqi_instance_fs(root / "anqicms")
+            exe = inst / "anqicms"
+            bad = inst / "anqicms-fake"
+            bad.write_bytes(b"not a binary" * 10)
+            bad.chmod(0o755)
+            nested = _create_anqi_instance_fs(root / "site" / "uploads" / "cms")
+            other = root / "other-go-service"
+            other.mkdir()
+            other_program = other / "server"
+            other_program.write_bytes(exe.read_bytes())
+            other_program.chmod(0o755)
+            (other / "config.json").write_bytes((inst / "config.json").read_bytes())
+            rejected = [
+                bad, inst / "config.json", inst / "missing", inst / ".." / inst.name / exe.name,
+                nested / exe.name, other_program,
+            ]
+            if os.name == "posix":
+                link = inst / "anqicms-link"
+                link.symlink_to(exe)
+                rejected.append(link)
+                no_exec = inst / "anqicms-noexec"
+                no_exec.write_bytes(exe.read_bytes())
+                no_exec.chmod(0o644)
+                rejected.append(no_exec)
+            db = mock.Mock()
+            for candidate in rejected:
+                panel = make_fake_public({"sites": [
+                    dict(id=2, name="panel-go", project_type="Go", path=str(candidate))
+                ]})
+                for path in (None, str(candidate)):
+                    res = live.discover(path, allowed_roots=[str(root)], panel_module=panel,
+                                        vhost_dir=None, mysql_connect=db)
+                    self.assertEqual(res["instances"], [], candidate)
+            db.assert_not_called()
 
     def test_lazy_imports_and_no_subprocess_dependency(self) -> None:
         self.assertNotIn("subprocess", live.__dict__)

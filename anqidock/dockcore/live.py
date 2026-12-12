@@ -527,10 +527,11 @@ def _read_regular_file_bounded(
     allowed_parent_real: str,
     *,
     max_bytes: int = MAX_CONFIG_BYTES,
+    executable_header: bool = False,
 ) -> tuple[str, Optional[bytes], Optional[str]]:
-    """Safely read a regular non-symlink file inside ``allowed_parent_real``.
+    """Read a regular file in full, or just its prefix for binary identification.
 
-    Returns ``(state, raw_bytes, issue)``.
+    Config files must fit the limit. A prefix read never loads the rest of the file.
     """
     try:
         st = os.lstat(file_path)
@@ -541,11 +542,11 @@ def _read_regular_file_bounded(
     except OSError:
         return ("unknown", None, "文件属性读取异常")
 
-    if stat.S_ISLNK(st.st_mode):
+    if _is_link_or_reparse(st):
         return ("bad", None, "拒绝读取符号链接文件")
     if not stat.S_ISREG(st.st_mode):
         return ("bad", None, "目标不是普通文件")
-    if st.st_size > max_bytes:
+    if not executable_header and st.st_size > max_bytes:
         return ("bad", None, "配置文件体积超出安全上限")
 
     real_file = os.path.realpath(file_path)
@@ -559,7 +560,7 @@ def _read_regular_file_bounded(
         open_flags |= getattr(os, "O_BINARY")
 
     try:
-        fd = os.open(real_file, open_flags)
+        fd = os.open(file_path, open_flags)
     except PermissionError:
         return ("unknown", None, "文件无读取权限")
     except FileNotFoundError:
@@ -569,7 +570,13 @@ def _read_regular_file_bounded(
 
     try:
         fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode) or fst.st_size > max_bytes:
+        if not stat.S_ISREG(fst.st_mode) or not os.path.samestat(st, fst):
+            return ("bad", None, "文件校验未通过")
+        if executable_header:
+            if os.name == "posix" and not fst.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+                return ("bad", None, "程序文件缺少执行权限")
+            return ("ok", os.read(fd, max_bytes), None)
+        if fst.st_size > max_bytes:
             return ("bad", None, "文件校验未通过")
         chunks: list[bytes] = []
         remaining = max_bytes + 1
@@ -711,6 +718,11 @@ def _compute_instance_fingerprint(machine_seed: str, real_dir: str, port: int) -
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _anqi_program_name(path: str) -> bool:
+    name = os.path.basename(path).lower()
+    return name in {"anqi", "anqi.exe"} or name.startswith("anqicms")
+
+
 def _looks_like_anqi_executable(
     file_path: str, parent_real: str, hinted_name: Optional[str] = None
 ) -> bool:
@@ -745,12 +757,14 @@ def _looks_like_anqi_executable(
     ):
         return False
 
-    state, header, _ = _read_regular_file_bounded(file_path, parent_real, max_bytes=64)
+    if not _anqi_program_name(base) and not (hinted_name and os.path.basename(hinted_name) == base):
+        return False
+    state, header, _ = _read_regular_file_bounded(file_path, parent_real, max_bytes=64, executable_header=True)
     if state != "ok" or header is None:
         return False
 
     # ELF binary (\x7fELF), Windows PE binary (MZ), or Mach-O magic.
-    if (
+    return (
         header.startswith(b"\x7fELF")
         or header.startswith(b"MZ")
         or header[:4]
@@ -760,24 +774,31 @@ def _looks_like_anqi_executable(
             b"\xce\xfa\xed\xfe",
             b"\xcf\xfa\xed\xfe",
         }
-    ):
-        return True
+    )
 
-    # In tests, a stub binary might be created with an executable bit or explicit run_file / anqi* binary name.
-    try:
-        st = os.lstat(file_path)
-    except OSError:
-        return False
-    is_exec_mode = bool(st.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
-    if hinted_name and os.path.basename(hinted_name) == base and len(header) >= 4:
-        return True
-    if (
-        (low in {"anqicms", "anqi", "anqicms.exe", "anqi.exe"} or low.startswith("anqicms"))
-        and (os.name == "nt" or is_exec_mode)
-        and len(header) >= 4
-    ):
-        return True
-    return False
+
+def _resolve_project_path(
+    raw: str, roots: tuple[str, ...], *, registered: bool = False
+) -> tuple[str, str, Optional[str], Optional[str]]:
+    """Resolve a project directory or a BaoTa Go executable to (state, directory, binary, error)."""
+    path = raw.strip()
+    is_file = False
+    if os.path.isabs(path) and not _has_raw_traversal(path) and not _is_forbidden_system_path(path):
+        try:
+            st = os.lstat(path)
+            is_file = stat.S_ISREG(st.st_mode) and not _is_link_or_reparse(st)
+        except OSError:
+            pass  # Preserve the directory validator's missing/permission diagnostics.
+    state, directory, err, _ = _validate_controlled_dir(
+        os.path.dirname(path) if is_file else path, roots, reject_nested_assets=True
+    )
+    if state != "ok" or not is_file:
+        return state, directory, None, err
+    # Never turn a missing file, symlink, or arbitrary config file into a trusted directory.
+    binary = os.path.join(directory, os.path.basename(path))
+    if not _looks_like_anqi_executable(binary, directory, hinted_name=binary if registered else None):
+        return "bad", directory, None, "项目路径不是可核验的程序文件"
+    return "ok", directory, binary, None
 
 
 def _verify_instance_ownership(
@@ -805,10 +826,10 @@ def _verify_instance_ownership(
         return ("unknown", None, "实例目录扫描异常，无法核验归属")
 
     has_layout_dir = False
-    found_binary: Optional[str] = None
+    found_binary = (panel_go_site or {}).get("registered_binary")
 
     # Check hinted binary first if inside real_dir.
-    if hinted_exec:
+    if not found_binary and hinted_exec:
         cand = (
             hinted_exec
             if os.path.isabs(hinted_exec)
@@ -830,7 +851,9 @@ def _verify_instance_ownership(
         except OSError:
             continue
 
-    if panel_go_site is not None and (found_binary is not None or has_layout_dir):
+    # A Go executable with a custom name needs corroborating CMS layout evidence.
+    # Otherwise an unrelated registered Go service could supply its own config.json.
+    if panel_go_site is not None and (has_layout_dir or (found_binary and _anqi_program_name(found_binary))):
         return ("ok", found_binary, "已通过宝塔 Go 项目登记与实例目录特征核验")
     if found_binary is not None and has_layout_dir:
         return ("ok", found_binary, "已通过本机 AnqiCMS 可执行程序与目录结构核验")
@@ -2956,7 +2979,7 @@ def discover(
     Parameters
     ----------
     path:
-        Optional manual supplement directory path to verify as a local AnqiCMS instance.
+        Optional manual project directory or AnqiCMS executable path.
         When ``None``, automatically scans Baota Panel registered Go projects.
     port:
         Optional expected listening port (``1..65535``). Filters auto-discovered instances
@@ -3015,58 +3038,41 @@ def discover(
     )
     seed = machine_id if (isinstance(machine_id, str) and machine_id.strip()) else _compute_machine_seed()
 
-    # Map canonical realpath -> panel Go project row for attribution matching.
+    # The panel may store the program itself in sites.path. Both discovery modes
+    # must use the same canonical directory for attribution and fingerprinting.
     panel_go_by_key: dict[str, dict[str, Any]] = {}
     for g in panel_snap.get("go_projects", []):
         gpath = str(g.get("path") or "").strip()
         if not gpath:
             continue
-        v_state, real_gpath, _, _ = _validate_controlled_dir(
-            gpath,
-            eff_allowed_roots,
-            reject_nested_assets=True,
-        )
-        if v_state == "ok" and real_gpath:
-            panel_go_by_key[_canon_key(real_gpath)] = g
+        v_state, real_gpath, binary, v_err = _resolve_project_path(gpath, eff_allowed_roots, registered=True)
+        if v_state != "ok":
+            if path is None:
+                evidence.append(f"宝塔 Go 项目 {g.get('name')}(#{g.get('id')}) 路径无法核验：{v_err}")
+            continue
+        panel_go_by_key.setdefault(_canon_key(real_gpath), dict(g, path=real_gpath, registered_binary=binary))
 
     candidates: list[tuple[str, Optional[dict[str, Any]]]] = []
     if path is not None:
-        if not isinstance(path, (str, os.PathLike)) or not str(path).strip():
+        raw_manual = os.fspath(path) if isinstance(path, (str, os.PathLike)) else None
+        if not isinstance(raw_manual, str) or not raw_manual.strip():
             evidence.append("手工补录路径为空或格式无效")
             return redactor.sanitize_result({"instances": [], "evidence": list(dict.fromkeys(evidence))})
 
-        raw_manual = os.fspath(path)
-        v_state, real_manual, v_err, _ = _validate_controlled_dir(
-            raw_manual,
-            eff_allowed_roots,
-            reject_nested_assets=True,
-        )
+        v_state, real_manual, manual_binary, v_err = _resolve_project_path(raw_manual, eff_allowed_roots)
         if v_state != "ok" or not real_manual:
             state_tag = "权限未知" if v_state == "unknown" else "校验拒绝"
             evidence.append(f"手工补录目录核验未通过 ({state_tag})：{v_err}")
             return redactor.sanitize_result({"instances": [], "evidence": list(dict.fromkeys(evidence))})
 
         matched_panel_go = panel_go_by_key.get(_canon_key(real_manual))
+        registered_binary = (matched_panel_go or {}).get("registered_binary")
+        if manual_binary and registered_binary and _canon_key(manual_binary) != _canon_key(registered_binary):
+            evidence.append("手工补录程序与宝塔登记的程序不一致，已阻断加载")
+            return redactor.sanitize_result({"instances": [], "evidence": list(dict.fromkeys(evidence))})
         candidates.append((real_manual, matched_panel_go))
     else:
-        seen_keys: set[str] = set()
-        for g in panel_snap.get("go_projects", []):
-            gpath = str(g.get("path") or "").strip()
-            if not gpath:
-                continue
-            v_state, real_gpath, v_err, _ = _validate_controlled_dir(
-                gpath,
-                eff_allowed_roots,
-                reject_nested_assets=True,
-            )
-            if v_state != "ok" or not real_gpath:
-                evidence.append(f"宝塔 Go 项目 {g.get('name')}(#{g.get('id')}) 目录无法核验：{v_err}")
-                continue
-            ck = _canon_key(real_gpath)
-            if ck in seen_keys:
-                continue
-            seen_keys.add(ck)
-            candidates.append((real_gpath, g))
+        candidates.extend((g["path"], g) for g in panel_go_by_key.values())
 
         if not candidates and panel_snap.get("available"):
             evidence.append("宝塔面板未检出已登记的本机 AnqiCMS Go 项目，可通过手工补录路径与端口核验")
