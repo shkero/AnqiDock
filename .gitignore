@@ -6,7 +6,9 @@ __pycache__/
 .venv/
 node_modules/
 .dist/
-dist/
+dist/*
+!dist/anqidock.zip
+!dist/anqidock.zip.sha256
 .run/
 coverage/
 .pytest_cache/

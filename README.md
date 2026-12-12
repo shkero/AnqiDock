@@ -37,6 +37,8 @@ python -m simulator --sites 26 --instances 2 --state .run/demo
 
 ## 构建与核验
 
+仓库随附发布包 [anqidock.zip](dist/anqidock.zip) 和 [SHA-256 摘要](dist/anqidock.zip.sha256)。执行 `python scripts/build.py --check` 会在临时目录重新构建并逐字节比较二者，保留现有文件。需要重新构建时执行以下命令。
+
 ```sh
 python scripts/build.py
 cd dist

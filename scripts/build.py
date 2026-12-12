@@ -1,9 +1,10 @@
 """Build an offline personal-plugin ZIP with a fixed manifest, timestamps and POSIX modes."""
 
+import argparse
 import hashlib
 import json
 import stat
-import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -74,5 +75,30 @@ def build(output=ROOT / "dist/anqidock.zip"):
     return sha
 
 
+def verify(output=ROOT / "dist/anqidock.zip"):
+    """Rebuild away from the release tree. Never modify the artifact under inspection."""
+    output = Path(output)
+    with tempfile.TemporaryDirectory(prefix="anqidock-release-check-") as temp:
+        expected = Path(temp) / output.name
+        sha = build(expected)
+        if output.read_bytes() != expected.read_bytes():
+            raise ValueError("Plugin ZIP differs from this source revision")
+        if (
+            output.with_suffix(".zip.sha256").read_bytes()
+            != expected.with_suffix(".zip.sha256").read_bytes()
+        ):
+            raise ValueError("Plugin checksum file does not match the archive")
+        return sha
+
+
 if __name__ == "__main__":
-    print(build(*sys.argv[1:]), " anqidock.zip")
+    parser = argparse.ArgumentParser(description="Build or verify the offline AnqiDock plugin")
+    parser.add_argument("output", nargs="?", type=Path, default=ROOT / "dist/anqidock.zip")
+    parser.add_argument("--check", action="store_true", help="Compare ZIP and checksum to a clean rebuild")
+    args = parser.parse_args()
+    if args.output.suffix != ".zip":
+        parser.error("Choose a .zip file")
+    try:
+        print((verify if args.check else build)(args.output), "", args.output.name)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))

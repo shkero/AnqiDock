@@ -14,7 +14,7 @@ from anqidock import anqidock_main as plugin
 from anqidock.dockcore.ledger import Ledger
 from anqidock.dockcore.pairing import Gate
 from anqidock.dockcore.rpc import respond
-from scripts.build import build, MANIFEST
+from scripts.build import build, verify, MANIFEST
 
 
 class PanelTests(unittest.TestCase):
@@ -122,7 +122,17 @@ class PanelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             package = root / "anqidock.zip"
-            self.assertEqual(build(package), build(root / "another.zip"))
+            second = root / "another.zip"
+            sha = build(package)
+            self.assertEqual(sha, build(second))
+            self.assertEqual(verify(package), sha)
+            second.with_suffix(".zip.sha256").write_bytes(b"invalid")
+            with self.assertRaises(ValueError):
+                verify(second)
+            second.write_bytes(b"damaged")
+            with self.assertRaises(ValueError):
+                verify(second)
+            self.assertEqual(second.read_bytes(), b"damaged")
             with zipfile.ZipFile(package) as z:
                 self.assertIsNone(z.testzip())
                 self.assertEqual(
