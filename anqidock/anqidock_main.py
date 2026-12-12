@@ -31,7 +31,7 @@ from .dockcore.views import catalog
 
 
 PRIVATE = Path("/www/server/panel/data/anqidock")
-LOCK = "实机写入待解锁。请先在 AnqiCMS 后台按正规授权创建空白站，关闭演示数据，再返回重新巡检并核对反代。"
+LOCK = "当前面板仅支持巡检和预览。"
 
 
 def _management(request, session):
@@ -75,7 +75,10 @@ def _dispatch(op, data):
     result = dict(mode="panel", writable=False, now=now, jobs=[], windows=[], notice=LOCK)
     if op == "poll":
         return result
-    if op == "discover" or (op == "plan" and data.get("path")):
+    known = dict(hosts=set(), db=set(), accounts=set(), roots=set())
+    if op == "plan":
+        discovery = live.discover(data.get("path"), data.get("port"), inventory=known)
+    elif op == "discover":
         discovery = live.discover(data.get("path"), data.get("port"))
     else:
         discovery = live.discover()
@@ -89,13 +92,11 @@ def _dispatch(op, data):
             rows = [repair_plan(site, inst["port"])]
         else:
             sites = [s for i in view["instances"] for s in i["sites"]]
-            known = dict(
-                hosts={h.lower() for s in sites for h in s["hosts"]},
-                db={s["db"].lower() for s in sites},
-                roots={s["root"].lower() for s in sites},
-            )
+            known["hosts"].update(h.casefold() for s in sites for h in s["hosts"])
+            known["db"].update(s["db"].casefold() for s in sites if s["db"])
+            known["roots"].update(s["root"].casefold() for s in sites if s["root"])
             rows = preview(data["items"], known)
-        return dict(rows=rows, notice=LOCK + " 当前只检查已发现资源，账号、目录和全机占用还需核对。")
+        return dict(rows=rows, notice="仅预览 · 全机占用未核实")
     return dict(result, **view)
 
 

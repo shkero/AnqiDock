@@ -12,7 +12,7 @@ from simulator.service import Lab
 
 def main():
     with tempfile.TemporaryDirectory() as folder:
-        lab = Lab(Path(folder), instances=2)
+        lab = Lab(Path(folder), instances=2, fixture_transfer=True)
         try:
             with make_server(lab) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)

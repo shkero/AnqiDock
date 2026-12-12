@@ -87,18 +87,19 @@ class LocalTests(Fixture):
         local = LocalPlans(self.a)
         duplicate = local.plan(self.uid, ["a.example.com", "a.example.com"])
         old = fingerprint(self.a)
-        with self.assertRaises(Denied):
-            local.execute(duplicate["id"], duplicate["hash"], True)
+        self.assertNotIn("id", duplicate)
         self.assertEqual(old, fingerprint(self.a))
         plan = local.plan(self.uid, ["域名.cn", "special.example.com.cn", "domain.com.cn"])
         result = local.execute(plan["id"], plan["hash"], True)
         self.assertEqual(len(result), 3)
         for entry in result:
-            resources = self.a.resources(self.uid, entry["id"])
-            info = snapshot.inspect_site(self.a.volume(resources["gen"]) / "data.db")
-            self.assertEqual(info["article_count"], 0)
-            self.assertEqual(info["attachment_count"], 0)
-            self.assertNotIn(entry["initial"].encode(), self.a.store.path.read_bytes())
+            row = self.a.instance(self.uid)["records"][str(entry["id"])]
+            self.assertFalse(row["enabled"])
+            self.assertNotIn("initial", entry)
+            volume = self.a.volume(row["reservation"]["gen"])
+            self.assertEqual((volume / "data.db").stat().st_size, 0)
+            self.assertFalse(list((volume / "files").iterdir()))
+            self.assertFalse(self.a.state()["proxies"][str(entry["proxy_id"])]["enabled"])
         self.assertEqual(len(self.a.instance(self.uid)["records"]), 7)
         with self.assertRaises(Denied):
             local.execute(plan["id"], plan["hash"], True)

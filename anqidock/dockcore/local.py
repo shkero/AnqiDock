@@ -3,7 +3,7 @@
 import secrets
 
 from .domains import preview
-from .guard import digest, require
+from .guard import Denied, digest, require
 
 
 def repair_plan(site, port):
@@ -41,94 +41,138 @@ class LocalPlans:
         actual = self.node.inspect(self.node.state(), inst, row)
         return [repair_plan(actual, inst["port"])]
 
-    def plan(self, uid, items=None, site=None):
-        rows = self._read(uid, items, site)
+    def _issue(self, uid, rows, kind, site=None):
         job = secrets.token_hex(12)
+        inst = self.node.instance(uid)
         plan = dict(
-            id=job,
-            uid=uid,
-            host=self.node.id,
-            site=site,
-            rows=rows,
-            expires=self.store.now() + 300,
-            finished=False,
+            id=job, uid=uid, host=self.node.id, kind=kind, site=site, rows=rows,
+            port=inst["port"], expires=self.store.now() + 300, finished=False,
         )
+        if kind == "activate":
+            plan["neighbors"] = sum(r["enabled"] for r in inst["records"].values())
         plan["hash"] = digest(plan)
         self.store.put("local/" + job, plan)
         return plan
 
-    def execute(self, job, token, confirmed):
-        plan = self.store.get("local/" + job)
+    def plan(self, uid, items=None, site=None):
+        rows = self._read(uid, items, site)
+        if any(r["errors"] for r in rows):
+            return dict(rows=rows)
+        return self._issue(uid, rows, "prepare" if site is None else "repair", site)
+
+    def _load(self, job, token, confirmed, kinds):
+        plan = self.store.get("local/" + job) if isinstance(job, str) else None
         require(
-            confirmed is True
-            and plan
-            and plan["host"] == self.node.id
-            and job == plan["id"]
-            and digest({k: v for k, v in plan.items() if k != "hash"}) == token
-            and token == plan["hash"]
-            and plan["expires"] > self.store.now()
-            and not plan["finished"],
-            "请重新预检并确认最新计划",
+            confirmed is True and plan and plan.get("kind") in kinds and not plan["finished"]
+            and plan["host"] == self.node.id and job == plan["id"]
+            and digest({k: v for k, v in plan.items() if k != "hash"}) == token == plan["hash"]
+            and plan["expires"] > self.store.now(),
+            "计划已失效，请重新检查",
         )
-        uid, site = plan["uid"], plan["site"]
-        results = []
+        inst = self.node.instance(plan["uid"])
+        require(inst["running"] and inst["port"] == plan["port"], "实例已变化，请重新检查")
+        return plan
+
+    def execute(self, job, token, confirmed):
+        kinds = {"prepare", "repair"}
+        uid = self._load(job, token, confirmed, kinds)["uid"]
         with self.store.lock(uid):
-            require(not self.store.get("local/" + job)["finished"], "此计划已完成")
-            items = (
-                [
-                    dict(url=r["domain"], scheme=r["scheme"], db=r["db"], dir=r["dir"], hosts=r["hosts"])
-                    for r in plan["rows"]
-                ]
-                if site is None
-                else None
-            )
-            require(
-                not any(r["errors"] for r in plan["rows"]) and plan["rows"] == self._read(uid, items, site),
-                "资源冲突或计划已发生变化",
-            )
-            for idx, row in enumerate(plan["rows"]):
-                sid = site
-                password = None
-                if sid is None:
-                    gen = secrets.token_hex(16)
-                    password = secrets.token_urlsafe(18)
-                    self._initialize(job, uid, idx, gen, row, password)
-                    sid = next(
-                        s["id"] for s in self.node.instance(uid)["records"].values() if s["db"] == row["db"]
-                    )
-                before = [p["id"] for p in self.node.state()["proxies"].values()]
-                self.store.event(job, 1, sid, "proxy", "intent", [before, row])
-                pid = self.node.ensure_proxy(uid, row, before)
-                inst = self.node.instance(uid)
-                current = self.node.inspect(self.node.state(), inst, inst["records"][str(sid)])
-                require(
-                    current["checks"] == ["ok"] * 4 and current["proxy_id"] == pid, "反代创建后回读不一致"
-                )
-                self.store.put("proxy/" + uid + "/" + str(sid), pid)
-                proof = self.node.verify(uid, sid)
-                self.store.event(job, 1, sid, "proxy", "verified", [pid, proof])
-                results.append(dict(id=sid, proxy_id=pid, domain=row["domain"]))
-                if password:
-                    results[-1].update(admin="admin", initial=password)
-            plan["finished"] = True
-            self.store.put("local/" + job, plan)
+            plan = self._load(job, token, confirmed, kinds)
+            if plan["kind"] == "repair":
+                require(plan["rows"] == self._read(uid, site=plan["site"]), "反代归属已变化")
+                results = [self._repair(job, uid, plan["site"], plan["rows"][0])]
+            else:
+                results = self._prepare(job, uid, plan["rows"])
+            if not any(r.get("error") for r in results):
+                plan["finished"] = True
+                self.store.put("local/" + job, plan)
+            return results
+
+    def _prepare(self, job, uid, rows):
+        # Retry only this job's reservations. Never infer ownership from a matching name.
+        existing = [self.node.prepared(uid, job, i, row) for i, row in enumerate(rows)]
+        todo = [row for row, done in zip(rows, existing) if done is None]
+        if todo:
+            items = [dict(url=r["domain"], scheme=r["scheme"], db=r["db"], dir=r["dir"],
+                          hosts=r["hosts"]) for r in todo]
+            require(todo == self._read(uid, items), "资源已被占用，请重新核对")
+        results = []
+        for i, row in enumerate(rows):
+            self.store.event(job, 1, i, "publish", "intent", row)
+            try:
+                if not existing[i]:
+                    self.node.prepare(uid, job, i, row)
+            except (Denied, OSError):
+                self.store.event(job, 1, i, "publish", "failed", row)
+            result = self.node.prepared(uid, job, i, row)
+            if result:
+                self.store.event(job, 1, i, "publish", "verified", result)
+            else:
+                result = dict(domain=row["domain"], error="资源未建齐，请核对后重试")
+            results.append(result)
         return results
 
-    def _initialize(self, job, uid, idx, gen, row, password):
-        def apply():
-            self.node.blank(gen, row, password=password)
-            self.node.mutate(lambda st: self.node.publish(st, uid, row, gen, "blank", 0))
+    def _repair(self, job, uid, sid, row):
+        before = [p["id"] for p in self.node.state()["proxies"].values()]
+        self.store.event(job, 1, sid, "proxy", "intent", [before, row])
+        pid = self.node.ensure_proxy(uid, row, before)
+        inst = self.node.instance(uid)
+        current = self.node.inspect(self.node.state(), inst, inst["records"][str(sid)])
+        require(current["checks"] == ["ok"] * 4 and current["proxy_id"] == pid, "反代创建后回读不一致")
+        self.store.put("proxy/" + uid + "/" + str(sid), pid)
+        proof = self.node.verify(uid, sid)
+        self.store.event(job, 1, sid, "proxy", "verified", [pid, proof])
+        return dict(id=sid, proxy_id=pid, domain=row["domain"])
 
-        def read():
-            state = self.node.state()
-            data = state["dbs"].get(row["db"], {})
-            require(
-                data.get("registered")
-                and data.get("local")
-                and data.get("account") == row["db"]
-                and data.get("gen") == gen,
-                "新站子库或专属账号登记未回读",
-            )
-            return state["paths"].get(row["root"])
+    def _candidates(self, uid, ids):
+        require(type(ids) is list and 1 <= len(ids) <= 100 and
+                all(type(s) is int and s > 1 for s in ids) and len(set(ids)) == len(ids), "启用清单无效")
+        state = self.node.state()
+        inst = state["instances"][uid]
+        require(inst["running"], "实例未就绪")
+        rows = []
+        for sid in ids:
+            record = inst["records"].get(str(sid))
+            require(record, "站点已变化，请重新巡检")
+            site = self.node.inspect(state, inst, record)
+            ready = site.get("stage") == "ready" and site["checks"] == ["ok"] * 4
+            rows.append(dict(id=sid, domain=site["domain"], db=site["db"], root=site["root"],
+                             target_url=site.get("target_url"), actual_url=site.get("actual_url"),
+                             progress=site.get("progress"), ready=ready,
+                             signature=digest([site, self.node.resources(uid, sid)]) if ready else None))
+        return rows
 
-        self.store.perform(job, 1, idx, "initialize", gen, apply, read)
+    def review(self, uid, ids):
+        return self._issue(uid, self._candidates(uid, ids), "activate")
+
+    def activate(self, job, token, ids, confirmed):
+        uid = self._load(job, token, confirmed, {"activate"})["uid"]
+        with self.store.lock(uid):
+            plan = self._load(job, token, confirmed, {"activate"})
+            rows = self._candidates(uid, ids)
+            current = {r["id"]: r for r in plan["rows"]}
+            require(all(r["ready"] and r == current.get(r["id"]) for r in rows),
+                    "站点内容或范围已变化，请重新检查")
+            inst = self.node.instance(uid)
+            require(sum(r["enabled"] for r in inst["records"].values()) == plan["neighbors"],
+                    "同实例站点范围已变化，请重新检查")
+            sample = self.node.sample_neighbors(uid, ids)
+            self.store.event(job, 1, 0, "enable", "intent", rows)
+            # One explicit consent authorizes one batch, never a second attempt or an expanded scope.
+            plan["finished"] = True
+            self.store.put("local/" + job, plan)
+            self.node.restart(uid, job)
+            passed, failed = [], []
+            for r in rows:
+                sid = r["id"]
+                try:
+                    self.node.verify_isolated(uid, sid)
+                    passed.append(sid)
+                except (OSError, ValueError, KeyError):
+                    failed.append(sid)
+                    self.store.event(job, 1, sid, "verify", "failed", r)
+            self.node.neighbors(uid, sample)
+            require(rows == self._candidates(uid, ids), "验站期间资源已变化，未开放反代")
+            self.node.commit_activation(uid, passed, failed, sample)
+            self.store.event(job, 1, 0, "enable", "verified", passed)
+            return dict(enabled=passed, failed=failed)

@@ -55,6 +55,8 @@ class PanelTests(unittest.TestCase):
         for op in [
             "issue",
             "apply",
+            "review_activation",
+            "activate",
             "pair",
             "start",
             "approve",
@@ -67,7 +69,7 @@ class PanelTests(unittest.TestCase):
             self.request.form = {"op": op}
             result = self.call()
             self.assertFalse(result["ok"])
-            self.assertIn("实机写入待解锁", result["message"])
+            self.assertIn("仅支持巡检和预览", result["message"])
 
     def test_manual_instance_preview_revalidates_ownership_and_blocks_directory_exceptions(self):
         instance = dict(
@@ -93,7 +95,8 @@ class PanelTests(unittest.TestCase):
         data = dict(path="/www/wwwroot/anqi", port=8001, uid="local", items=["b.example.com"])
         with patch.object(plugin.live, "discover", return_value={"instances": [instance]}) as discover:
             result = plugin._dispatch("plan", data)
-            discover.assert_called_once_with(data["path"], 8001)
+            self.assertEqual(discover.call_args.args, (data["path"], 8001))
+            self.assertIn("inventory", discover.call_args.kwargs)
             self.assertIn("域名已绑定", result["rows"][0]["errors"])
             result = plugin._dispatch("discover", data)
         site = result["instances"][0]["sites"][0]

@@ -12,7 +12,8 @@ from .host import Host
 
 
 class Lab:
-    def __init__(self, directory, count=26, instances=1, clock=time.time, anomalies=True):
+    def __init__(self, directory, count=26, instances=1, clock=time.time, anomalies=True, *, fixture_transfer=False):
+        self.fixture_transfer = fixture_transfer
         self.src = Host(
             directory / "source", "web-01", clock, instances=instances, count=count, anomalies=anomalies
         )
@@ -23,7 +24,7 @@ class Lab:
         self.mutex = threading.Lock()
         for job in self.src.store.listing("job/"):
             if (
-                job["started"]
+                self.fixture_transfer and job["started"]
                 and not job["closed"]
                 and job["channel"] == "direct"
                 and not self.src.store.get("pause/" + job["id"])
@@ -67,6 +68,7 @@ class Lab:
             mode=role,
             now=now,
             writable=True,
+            fixture_transfer=self.fixture_transfer,
             jobs=jobs,
             windows=self.flow.gate.windows() if receiver else [],
         )
@@ -90,6 +92,13 @@ class Lab:
             return node.store.export(data["format"])
         if op == "plan":
             return LocalPlans(node).plan(data["uid"], items=data.get("items"), site=data.get("site"))
+        if op == "recheck_site":
+            node.recheck(data["uid"], number(data["site"], 2, 2**32 - 1))
+            return self.state(role, True)
+        if op == "review_activation":
+            return LocalPlans(node).review(data["uid"], data["ids"])
+        if op == "activate":
+            return LocalPlans(node).activate(data["id"], data["hash"], data["ids"], data.get("confirmed"))
         if op == "apply":
             return LocalPlans(node).execute(data["id"], data["hash"], data.get("confirmed"))
         job = data.get("job")
@@ -136,6 +145,12 @@ class Lab:
             except Exception:
                 key[:] = bytes(len(key))
                 raise
+        if op in ("start", "resume", "cleanup", "cleanup_batch", "resync", "resync_preview"):
+            require(self.fixture_transfer, "仅支持迁移预检，分站库保持只读")
+            src = action.job(job)
+            inst = self.src.instance(src["uid"])
+            require(not any(inst["records"].get(str(i), {}).get("imported") for i in src["ids"]),
+                    "手工导入的分站库禁止写入或清理")
         if op == "rename":
             action.rename(job, token, sid, data["db"])
             return

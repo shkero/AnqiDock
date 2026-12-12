@@ -3,6 +3,7 @@
 import re
 import secrets
 import shutil
+from urllib.parse import urlsplit
 
 from anqidock.dockcore import probe, snapshot, transfer
 from anqidock.dockcore.domains import normalize
@@ -270,7 +271,175 @@ class Host:
             accounts=set(state["accounts"]),
         )
 
+    @staticmethod
+    def _reserved(state, inst, row):
+        """A disabled project name alone is never a reservation."""
+        ref = row.get("reservation")
+        if not ref:
+            return False
+        data = state["dbs"].get(row["db"])
+        ps = proxies(state, row["hosts"])
+        return (
+            ref["uid"] == inst["id"] and ref["id"] == row["id"] and ref["port"] == inst["port"]
+            and ref["mapping"] == Host._mapping(row)
+            and not row["enabled"] and row["isolated"] and not row["tasks"] and not row["callbacks"]
+            and not row["external"] and not row["special"] and row["parent"] == 0
+            and data and data["gen"] == ref["gen"] == state["paths"].get(row["root"])
+            and data["local"] and data["registered"] and data["account"] == row["db"]
+            and state["accounts"].count(row["db"]) == 1
+            and sum(s["db"] == row["db"] or s["root"] == row["root"]
+                    or bool(set(s["hosts"]) & set(row["hosts"])) for s in records(state)) == 1
+            and len(ps) == 1 and ps[0]["id"] == ref["proxy"] and not ps[0]["enabled"]
+            and matches(dict(ps[0], enabled=True), row, inst["port"])
+        )
+
+    @staticmethod
+    def _mapping(row):
+        return digest([row[k] for k in ("domain", "scheme", "hosts", "root", "db")])
+
+    def prepared(self, uid, job, index, mapping):
+        st = self.state()
+        inst = st["instances"][uid]
+        for row in inst["records"].values():
+            ref = row.get("reservation", {})
+            if ref.get("job") == job and ref["index"] == index:
+                require(self._reserved(st, inst, row) and ref["mapping"] == self._mapping(mapping),
+                        "待导入站点归属已变化")
+                return dict(id=row["id"], domain=row["domain"], proxy_id=ref["proxy"])
+        return None
+
+    def prepare(self, uid, job, index, mapping):
+        # The lab publishes the panel records and disabled websites row in a single
+        # transaction. A deterministic private volume survives an interrupted attempt.
+        if self.faults.get("prepare") == index:
+            raise OSError("offline fixture")
+        gen = digest([self.id, uid, job, index])[:32]
+        base = private_dir(self.volume(gen))
+        root = base / "files"
+        if not root.exists():
+            root.mkdir(mode=0o700)
+        require(root.resolve() == root and root.is_dir() and not root.is_mount()
+                and not any(root.iterdir()), "目录已占用")
+        db = base / "data.db"
+        if not db.exists():
+            db.touch(mode=0o600, exist_ok=False)
+        require(not db.is_symlink() and db.is_file() and db.stat().st_nlink == 1
+                and db.stat().st_size == 0, "数据库已占用")
+
+        def reserve(st):
+            inst = st["instances"][uid]
+            sid = self.publish(st, uid, mapping, gen, job, 0)
+            row = inst["records"][str(sid)]
+            row["enabled"] = False
+            self.new_proxy(st, row, inst["port"])
+            pid = st["serial"]
+            st["proxies"][str(pid)]["enabled"] = False
+            row["reservation"] = dict(job=job, index=index, id=sid, uid=uid, gen=gen,
+                                      mapping=self._mapping(row), port=inst["port"], proxy=pid,
+                                      inode=[root.stat().st_dev, root.stat().st_ino])
+            require(self._reserved(st, inst, row), "未能验证停用状态")
+
+        self.mutate(reserve)
+        if self.faults.pop("lost_ack", False):
+            raise ConnectionError()
+
+    def _pending(self, st, inst, row):
+        ref = row["reservation"]
+        target = row["scheme"] + "://" + row["domain"]
+        site = dict(id=row["id"], domain=row["domain"], hosts=row["hosts"], root=row["root"],
+                    scheme=row["scheme"], parent=row["parent"], db=row["db"], template="",
+                    proxy_id=ref["proxy"], proxy_host=row["domain"], upstream_port=inst["port"],
+                    target_url=target, actual_url="", checks=["ok"] * 4, issues=[], protected=True)
+
+        def result(stage, progress, index=None, status="bad"):
+            if index is not None:
+                site["checks"][index] = status
+                site["issues"].append(progress)
+            return dict(site, stage=stage, progress=progress)
+
+        if not self._reserved(st, inst, row):
+            return result("incomplete", "登记、账号、目录或反代归属已变化，请核对资源。", 0)
+        if st["problems"].get(row["db"]):
+            return result("incomplete", "无法读取数据库，请检查连接和权限。", 1, "unknown")
+        try:
+            base = self.volume(ref["gen"])
+            root, db = base / "files", base / "data.db"
+            if not db.is_file() or db.is_symlink() or db.stat().st_nlink != 1:
+                return result("incomplete", "数据库不存在或归属已变化。", 1)
+            if (not root.is_dir() or root.is_symlink() or root.is_mount()
+                    or [root.stat().st_dev, root.stat().st_ino] != ref["inode"]):
+                return result("incomplete", "网站目录缺失或已被替换。", 3)
+            files = all((root / sub).is_dir() and not (root / sub).is_symlink()
+                        for sub in ("template", "public"))
+            if not db.stat().st_size:
+                return result("waiting", "已检测到网站文件，数据库还没有业务表。" if files
+                              else "文件和 SQL 待导入。")
+            info = snapshot.inspect_site(db)
+            site["template"] = info["template"]
+            actual = info["base_url"]
+            url = urlsplit(actual)
+            if url.username is not None or url.query or url.fragment or not url.hostname:
+                return result("mismatch", "库内地址含无效字段，请在外部核对。")
+            site["actual_url"] = actual
+            if actual != target or info["domain"] != row["domain"]:
+                return result("mismatch", "地址不一致，已暂停启用。请在外部核对后重新检查。")
+            if not files:
+                return result("waiting", "已检测到业务表，请检查 template/ 和 public/ 的解压层级。")
+            content = transfer.scan(root)
+            if content["exceptions"]:
+                return result("incomplete", "目录含链接或未核实内容，请核对后重试。", 3, "unknown")
+            manifest = content["manifest"]
+            if "template/" + info["template"] + "/index.html" not in manifest:
+                return result("waiting", "未找到启用模板的首页文件，请检查解压层级。")
+            if not any(p in manifest for p in ("public/static/site.css", "public/uploads/sample.bin")):
+                return result("waiting", "缺少可用于验站的静态资源。")
+        except (OSError, ValueError, snapshot.SnapshotError):
+            return result("incomplete", "无法核实文件或业务表，请在导入完成后重试。", 1, "unknown")
+        if ref.get("failed"):
+            return result("failed", "验站未通过，反代仍停用。请核对入口和站点内容。")
+        return result("ready", "文件、业务表和地址已核对。")
+
+    def verify_isolated(self, uid, sid):
+        # Stage an isolated route for this probe only. No persisted exposure.
+        stage = self.state()
+        inst = stage["instances"][uid]
+        row = inst["records"][str(sid)]
+        require(self._reserved(stage, inst, row), "预留资源已变化")
+        row["enabled"] = True
+        stage["proxies"][str(row["reservation"]["proxy"])]["enabled"] = True
+        try:
+            return self.verify(uid, sid, state=stage)
+        except snapshot.SnapshotError:
+            raise ValueError("无法读取站点内容") from None
+
+    def commit_activation(self, uid, passed, failed, sample):
+        def apply(st):
+            inst = st["instances"][uid]
+            for sid in passed + failed:
+                row = inst["records"][str(sid)]
+                require(self._reserved(st, inst, row), "验站期间资源已变化")
+                if sid in failed:
+                    row["reservation"]["failed"] = True
+                    continue
+                ref = row.pop("reservation")
+                row.update(enabled=True, isolated=False, imported=True)
+                st["proxies"][str(ref["proxy"])]["enabled"] = True
+            for sid in sample + passed:
+                self.verify(uid, sid, state=st)
+        self.mutate(apply)
+
+    def recheck(self, uid, sid):
+        with self.store.lock(uid):
+            def apply(st):
+                row = st["instances"][uid]["records"].get(str(sid))
+                require(row, "站点不存在")
+                if "reservation" in row:
+                    row["reservation"].pop("failed", None)
+            self.mutate(apply)
+
     def inspect(self, state, inst, s):
+        if "reservation" in s:
+            return self._pending(state, inst, s)
         checks, issues = ["ok"] * 4, []
 
         def issue(index, text, status="bad"):
@@ -387,8 +556,9 @@ class Host:
             inode=[root.stat().st_dev, root.stat().st_ino],
         )
 
-    def verify(self, uid, sid, expected=None, candidate=None):
-        state = self.state()
+    def verify(self, uid, sid, expected=None, candidate=None, *, state=None):
+        if state is None:
+            state = self.state()
         inst = state["instances"][uid]
         row = inst["records"][str(sid)]
         require(inst["running"] and row["enabled"], "站点尚未就绪")
@@ -448,7 +618,7 @@ class Host:
         state = self.state()
         inst = state["instances"][uid]
         others = sorted(
-            r["id"] for r in inst["records"].values() if r["id"] not in excluded and r["id"] != 1
+            r["id"] for r in inst["records"].values() if r["id"] not in excluded and r["id"] != 1 and r["enabled"]
         )
         healthy = [
             sid

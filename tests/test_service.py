@@ -21,7 +21,7 @@ class ServiceTests(unittest.TestCase):
         self.open_lab()
 
     def open_lab(self):
-        self.lab = Lab(self.path, count=3, clock=lambda: self.now, anomalies=False)
+        self.lab = Lab(self.path, count=3, clock=lambda: self.now, anomalies=False, fixture_transfer=True)
         self.addCleanup(self.lab.close)
         self.uid = next(iter(self.lab.src.state()["instances"]))
         self.dest = next(iter(self.lab.dst.state()["instances"]))

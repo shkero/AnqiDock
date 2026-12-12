@@ -131,7 +131,34 @@ def conflicts(rows, inventory):
 
 def preview(items, inventory):
     require(type(items) is list and 1 <= len(items) <= 100, "每批请输入 1 至 100 个站点")
-    rows = [normalize(item) for item in items]
-    for row, errors in zip(rows, conflicts(rows, inventory)):
-        row["errors"] = errors
+    rows, mapped = [], []
+    for item in items:
+        # Retain good rows and defaults while reporting a bad edit at its source.
+        supplied = {"url": item} if isinstance(item, str) else item
+        require(type(supplied) is dict and set(supplied) <= {"url", "db", "dir", "scheme", "hosts"},
+                "建站字段无效")
+        try:
+            row = normalize(supplied.get("url"))
+        except Denied as error:
+            rows.append(dict(errors=[str(error)], fields={"url": str(error)}))
+            continue
+        fields = {}
+        for key in ("scheme", "hosts", "db", "dir"):
+            if key not in supplied:
+                continue
+            try:
+                value = normalize({"url": supplied["url"], key: supplied[key]})
+                row[key] = value[key]
+                row["root"] = "/www/wwwroot/" + row["dir"]
+                row["account"] = row["db"]
+            except Denied as error:
+                fields[key] = str(error)
+        row["fields"] = fields
+        mapped.append(row)
+        rows.append(row)
+    labels = {"域名已绑定": "hosts", "库名冲突": "db", "账号冲突": "db", "目录冲突": "dir"}
+    for row, errors in zip(mapped, conflicts(mapped, inventory)):
+        row["errors"] = list(row["fields"].values()) + errors
+        for error in errors:
+            row["fields"].setdefault(labels[error], error)
     return rows
