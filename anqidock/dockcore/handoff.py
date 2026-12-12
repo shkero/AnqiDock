@@ -135,13 +135,15 @@ class Handoff(Migration):
         self._target(j, r)
         require(self.dst.verify(j["dest"], r["new_id"]) == receipt["target"], "目标复验后状态已变化")
 
-    def _guard(self, j, r):
+    def _guard(self, j, r, retiring=()):
         ref = r.get("baseline", r["source"])
         sid, meta = ref["id"], ref["resources"]
         state = self.src.state()
         inst = state["instances"][j["uid"]]
         def started(name):
             return self.store.recorded(j["id"], j["revision"], sid, name, "intent")
+        def completed(name):
+            return self.store.recorded(j["id"], j["revision"], sid, name)
         require(self.src.id == ref["host"] and ref["instance"] == j["uid"] and sid != 1,
                 "主机、实例或分站指纹不符")
         require(ref["root"] == "/www/wwwroot/" + folder(ref["root"].split("/")[-1]),
@@ -150,6 +152,12 @@ class Handoff(Migration):
         db = state["dbs"].get(ref["db"])
         gen = state["paths"].get(ref["root"])
         proxy = state["proxies"].get(str(ref["proxy_id"]))
+        require(not (completed("stop") and proxy and proxy["enabled"])
+                and not (completed("detach") and rec is not None)
+                and not (completed("remove_proxy") and proxy is not None)
+                and not (completed("remove_db") and db is not None)
+                and not (completed("remove_dir") and gen is not None),
+                "已核销资源重新出现，禁止继续")
         require(not state["traffic"].get(ref["db"]) and not state["writes"].get(ref["db"])
                 and not state["problems"].get(ref["db"]), "源站有残余访问、新写入或检测结果不明")
         require((rec is None and started("detach")) or (rec and digest(rec) == ref["metadata"]),
@@ -165,7 +173,8 @@ class Handoff(Migration):
                 "源库或专属账号归属已变化")
         require((gen is None and started("remove_dir")) or gen == meta["gen"], "源站目录归属已变化")
         require(not any(s is not rec and (s["root"] == ref["root"] or s["db"] == ref["db"]
-                        or (instance["id"] == j["uid"] and s["parent"] == sid))
+                        or (instance["id"] == j["uid"] and s["parent"] == sid
+                            and s["id"] not in retiring))
                         for instance in state["instances"].values() for s in instance["records"].values()),
                 "仍有共享引用或子站未解除")
         require(not any(k != ref["root"] and g == meta["gen"] for k, g in state["paths"].items())
@@ -192,10 +201,11 @@ class Handoff(Migration):
         j = self.job(job)
         r = find(j, sid)
         self._fresh(j, r)
-        ref, state = self._guard(j, r)
+        ref, state = self._guard(j, r, j["ids"])
         db = ref["db"]
         account = ref["resources"]["account"]
-        shared = any(k != db and d["account"] == account for k,d in state["dbs"].items())
+        shared = r.get("approved_shared", False) or any(
+            k != db and d["account"] == account for k,d in state["dbs"].items())
         pending = [s for s in STEPS if not self.store.recorded(job, j["revision"], sid, s)]
         view = dict(host=self.src.id, instance=j["uid"], domain=ref["domain"], id=sid, db=db,
                     account=account, shared=shared, root=ref["root"], proxy=ref["proxy_id"],
@@ -205,25 +215,44 @@ class Handoff(Migration):
         return dict(view, token=digest([job, j["hash"], r["receipt"]["bound"], view]))
 
     def cleanup(self, job, sid, token, confirmed, backup_ack=False):
+        return self.cleanup_batch(job, [{"site":sid,"token":token,"backup_ack":backup_ack}], confirmed)
+
+    def cleanup_batch(self, job, reviews, confirmed):
+        """Every site needs a separate fresh review. Share one route refresh per approved set."""
         with self.locked(self.job(job)) as j:
-            r = find(j, sid)
-            view = self.review(job, sid)
-            require(confirmed is True and fresh_equal(view["token"], token),
-                    "清源清单已变化或缺少独立二次确认")
-            require(view["backup"]["status"] == "success" or backup_ack is True,
-                    "请确认知悉备份缺失、失败或未知的风险")
-            require(r.get("approved_shared", view["shared"]) == view["shared"], "账号排他性有变化")
-            if "sample" not in r:
-                r["sample"] = self.src.sample_neighbors(j["uid"], j["ids"])
-            r.update(phase="CLEANING", approved_shared=view["shared"])
+            require(confirmed is True and type(reviews) is list and reviews, "请逐站核对并二次确认")
+            ids = sorted(item["site"] for item in reviews)
+            require(len(set(ids)) == len(ids), "核销站点重复")
+            scope = digest([job, j["revision"], ids])
+            pending = {}
+            for item in reviews:
+                sid = item["site"]
+                r = find(j, sid)
+                view = self.review(job, sid)
+                require(fresh_equal(view["token"], item["token"]), "清源清单已变化，请再次核对")
+                require(view["backup"]["status"] == "success" or item.get("backup_ack") is True,
+                        "请确认知悉备份缺失、失败或未知的风险")
+                require(r.get("retirement", scope) == scope, "恢复必须选择原核准的清源批次")
+                require(r.get("approved_shared", view["shared"]) == view["shared"], "账号排他性有变化")
+                self._guard(j, r, ids)
+                if "sample" not in r:
+                    r["sample"] = self.src.sample_neighbors(j["uid"], j["ids"])
+                r.update(phase="CLEANING", approved_shared=view["shared"], retirement=scope)
+                pending[sid] = view["pending"]
             self.save(j)
-            for name in view["pending"]:
-                self._fresh(j, r)
-                ref, state = self._guard(j, r)
-                self._retire(j, r, ref, name, view["shared"])
-                self._hit("after_" + name, sid)
-            r.update(phase="DONE", finished=self.store.now())
-            r.pop("receipt", None)
+            # Children detach first. No database or directory is retired before all proxies stop.
+            batch = [r for r in reversed(j["rows"]) if r["id"] in ids]
+            for name in STEPS:
+                for r in batch:
+                    if name not in pending[r["id"]]:
+                        continue
+                    self._fresh(j, r)
+                    ref, _ = self._guard(j, r, ids if name == "stop" else ())
+                    self._retire(j, r, ref, name, r["approved_shared"])
+                    self._hit("after_" + name, r["id"])
+            for r in batch:
+                r.update(phase="DONE", finished=self.store.now())
+                r.pop("receipt", None)
             self.save(j)
             if j["closed"]:
                 self.gate.revoke(job)
@@ -233,7 +262,7 @@ class Handoff(Migration):
         pid, db, root = str(ref["proxy_id"]), ref["db"], ref["root"]
         meta = ref["resources"]
         base = self.src.volume(meta["gen"])
-        key = j["id"] + "-retire-" + sid
+        key = j["id"] + "-retire-" + r["retirement"]
         def change(state):
             rows = state["instances"][uid]["records"]
             if step == "stop":
@@ -248,7 +277,7 @@ class Handoff(Migration):
             elif step == "remove_db":
                 account = meta["account"]
                 other = any(k != db and d["account"] == account for k,d in state["dbs"].items())
-                require(shared == other, "账号归属有变化")
+                require(shared or not other, "账号归属有变化")
                 if (base/"data.db").exists():
                     (base/"data.db").unlink()
                 state["dbs"].pop(db, None)
@@ -259,7 +288,8 @@ class Handoff(Migration):
                 state["paths"].pop(root, None)
         def apply():
             if step == "refresh":
-                self.src.restart(uid, key)
+                if key not in self.src.instance(uid)["restarts"]:
+                    self.src.restart(uid, key)
             else:
                 self.src.mutate(change)
         def read():

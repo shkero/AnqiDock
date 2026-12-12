@@ -296,6 +296,7 @@
     else if (!j.confirmed) control=btn("reviewPlan",j.approved?"确认启动":"核对计划","btn "+(j.approved?"primary":""));
     else if (running) control=j.working?btn("pause",j.paused?"正在暂停":"暂停","btn",disabled(j.paused)):btn("resume","继续迁入","btn primary");
     else control=btn("reviewPlan","查看映射");
+    if (!receiver && j.rows.filter(r=>r.cleanable).length>1) control+=btn("batch","核对批量清源");
     return `<div class="toolbar"><div class="inline"><h1>迁移任务</h1><span class="count">${all.length} 站</span>
       ${conflicts?`<span class="status bad">${icon("warn")}${conflicts} 项阻断</span>`:""}${taskSelect()}</div>
       <div class="tools">${c.query?`<small>命中 ${hits.length} 站</small>`:""}${search("taskquery",c.query,"搜索任务中的站点")}${control}</div></div>
@@ -449,6 +450,20 @@
     const params={job:j?.id,hash:j?.hash,site:id};
     const name=esc(r?.mapping.domain);
     switch(action) {
+      case "batch": return Promise.all(j.rows.filter(x=>x.cleanable)
+        .map(x=>rpc("review",{job:j.id,site:x.id}))).then(items=>{
+        const summary=manifest(["源站与登记","反代与库号","目录与例外","既有备份","剩余项目"],
+          items.map(x=>[esc(x.domain)+" #"+x.id,"#"+x.proxy+" · "+esc(x.db)+"<br>"+esc(x.account)+(x.shared?"（共享保留）":"（独占）"),
+            esc(x.root)+"<br>排除 "+esc(x.excluded.join("、")||"无")+"<br>例外 "+esc(x.exceptions.join("、")||"无"),
+            esc(({success:"成功",failure:"失败",uncovered:"未覆盖"}[x.backup.status]||"未知"))+" "+date(x.backup.time),
+            x.pending.map(step=>stepText[step]).join(" → ")]));
+        const warn=items.some(x=>x.backup.status!=="success");
+        confirmation("二次确认批量清源",notice("本批共 "+items.length+" 站。回读无残余访问与写入，先停反代再摘登记，本批合并刷新一次。清理不可逆。",true)
+          +`<p>源机 ${esc(items[0].host)} · 实例 ${esc(items[0].instance)}</p>`+summary
+          +(warn?check("backup","我已核对每站备份状态，知悉备份未确认成功的风险"):""),
+          "确认核销本批剩余资源","cleanup_batch",{job:j.id},{wide:true,danger:true,
+            extra:()=>({reviews:items.map(x=>({site:x.id,token:x.token,backup_ack:checked("backup")}))})});
+      });
       case "reviewPlan":
       case "approve": {
         const dest=action==="approve", enabled=j.paired && !j.blocked && (dest?!j.approved:j.approved&&!j.confirmed);

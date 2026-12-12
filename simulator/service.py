@@ -134,6 +134,8 @@ class Lab:
             return action.recheck(job,sid,data.get("dns"))
         elif op == "cleanup":
             action.cleanup(job,sid,data["token"],confirmed,data.get("backup_ack"))
+        elif op == "cleanup_batch":
+            action.cleanup_batch(job,data["reviews"],confirmed)
         elif op == "archive":
             action.archive(job,sid,confirmed)
         elif op == "cancel":

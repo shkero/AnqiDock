@@ -260,6 +260,36 @@ class WorkflowTests(Fixture):
 
 
 class CleanupTests(Fixture):
+    def test_batch_cleanup_requires_full_reapproval_and_one_restart(self):
+        self.a.mutate(lambda s:s["instances"][self.uid]["records"]["3"].update(parent=2))
+        self.start([2,3])
+        for sid in (2,3):
+            self.engine.enable(self.job,sid,self.token,True)
+        checks = [self.engine.recheck(self.job,sid,True) for sid in (2,3)]
+        with self.assertRaises(Denied):
+            self.engine.cleanup(self.job,2,checks[0]["token"],True)
+        self.fault("detach",3)
+        with self.assertRaises(ConnectionError):
+            self.engine.cleanup_batch(self.job,[dict(site=v["id"],token=v["token"]) for v in checks],True)
+        fresh = [self.engine.review(self.job,sid) for sid in (2,3)]
+        with self.assertRaises(Denied):
+            self.engine.cleanup(self.job,3,fresh[1]["token"],True)
+        self.engine.interrupt = None
+        self.engine.cleanup_batch(self.job,[dict(site=v["id"],token=v["token"]) for v in fresh],True)
+        self.assertEqual(len(self.a.instance(self.uid)["restarts"]),1)
+        self.assertEqual(set(self.a.instance(self.uid)["records"]),{"1","4"})
+        self.assertTrue(self.engine.job(self.job)["closed"])
+
+    def test_reenabled_proxy_after_checkpoint_blocks_detach(self):
+        view=self.ready()
+        self.fault("after_stop")
+        with self.assertRaises(ConnectionError):
+            self.engine.cleanup(self.job,3,view["token"],True)
+        self.a.mutate(lambda s:s["proxies"]["43"].update(enabled=True))
+        with self.assertRaises(Denied):
+            self.engine.review(self.job,3)
+        self.assertIn("3",self.a.instance(self.uid)["records"])
+
     def test_immutable_lock(self):
         self.start()
         new = self.engine.resync_preview(self.job,3)
