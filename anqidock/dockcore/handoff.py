@@ -99,6 +99,7 @@ class Handoff(Migration):
                      isolation=self.dst.resources(j["dest"], r["new_id"]), snapshot_at=candidate["snapshot_at"])
             del r["candidate"]
             self.save(j)
+            self._release_stage(j,r,candidate["generation"])
 
     def enable(self, job, sid, token, confirmed):
         with self.locked(self.job(job, token)) as j:

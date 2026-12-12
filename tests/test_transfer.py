@@ -417,6 +417,27 @@ class TestChunkedReceive(unittest.TestCase):
         with self.assertRaises(transfer.TransferGenerationError):
             transfer.receive(dest, "gen-B", 0, p0, _sha256(p0), total, full_sha, 1024)
 
+    def test_lost_assembly_and_preexisting_file(self):
+        from unittest.mock import patch
+        dest = self.base / "stage.bin"
+        payload = b"complete"
+        sha = _sha256(payload)
+        dest.write_bytes(b"other task")
+        args = (dest,"original",0,payload,sha,len(payload),sha,100)
+        with self.assertRaises(transfer.TransferGenerationError):
+            transfer.receive(*args)
+        self.assertEqual(dest.read_bytes(), b"other task")
+        dest.unlink()
+        with patch.object(transfer, "_finalize", side_effect=ConnectionError):
+            with self.assertRaises(ConnectionError):
+                transfer.receive(*args)
+        with self.assertRaises(transfer.TransferReplayError):
+            transfer.receive(*args)
+        with self.assertRaises(transfer.TransferGenerationError):
+            transfer.recover_finalization(dest, "other", sha, len(payload))
+        transfer.recover_finalization(dest, "original", sha, len(payload))
+        self.assertEqual(dest.read_bytes(),payload)
+
     def test_truncation_corrupt_full_sha_and_disk_tamper_defenses(self) -> None:
         p0, p1 = b"part-zero", b"part-one!"
         full = p0 + p1

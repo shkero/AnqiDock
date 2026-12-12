@@ -132,6 +132,8 @@ class WorkflowTests(Fixture):
         self.assertEqual(original, fingerprint(self.a))
         r = self.row()
         self.assertEqual(r["phase"], PENDING, r["error"])
+        self.assertFalse(list(self.a.stage.iterdir()))
+        self.assertFalse(list(self.b.stage.iterdir()))
         self.assertNotEqual(r["new_id"], 3)
         self.assertEqual(r["isolation"]["db_hash"], r["source"]["resources"]["db_hash"])
         self.assertEqual(r["isolation"]["files_hash"], r["source"]["resources"]["files_hash"])

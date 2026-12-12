@@ -1,5 +1,7 @@
 """Bilateral plan approval and restart-safe migration orchestration."""
+import re
 import secrets
+import shutil
 from contextlib import contextmanager
 
 from . import channel, snapshot, transfer
@@ -212,6 +214,9 @@ class Migration:
                     require(status["generation"] == gen and status["full_sha256"] == checksum,
                             "传输代次或摘要变化")
                     seen = set(status["received_indices"])
+                    if not status["completed"] and status["received_bytes"] == size:
+                        self._check(j, "chunk")
+                        transfer.recover_finalization(path, gen, checksum, size)
                 with (source/name).open("rb") as f:
                     i = 0
                     while True:
@@ -308,6 +313,24 @@ class Migration:
         self.store.event(j["id"], j["revision"], r["id"], "verify", "failed", type(exc).__name__)
         self.save(j)
 
+    def _release_stage(self, j, r, gen):
+        """Only discard payloads after durable acceptance. Keep ledger hashes for audit."""
+        require(r["phase"] == PENDING and r["accepted"] and re.fullmatch("[0-9a-f]{32}",gen)
+                and gen == r["isolation"]["gen"], "尚不能释放该代次的暂存文件")
+        for node in (self.src,self.dst):
+            directory = node.stage/gen
+            if directory.resolve()!=directory or directory.is_symlink() or directory.is_mount():
+                node.store.event(j["id"],j["revision"],r["id"],"retire","blocked",gen)
+                continue
+            if directory.is_dir():
+                node.store.event(j["id"],j["revision"],r["id"],"retire","intent",gen)
+                try:
+                    shutil.rmtree(directory)
+                except OSError:
+                    node.store.event(j["id"],j["revision"],r["id"],"retire","failed",gen)
+                else:
+                    node.store.event(j["id"],j["revision"],r["id"],"retire","verified",gen)
+
     def run(self, job):
         """Execute outside the HTTP request. On worker loss, resume from durable checkpoints."""
         with self.locked(self.job(job)) as j:
@@ -345,5 +368,7 @@ class Migration:
                     except Exception as exc:
                         self._failed(j, r, exc)
                     self.save(j)
+                    if r["phase"] == PENDING:
+                        self._release_stage(j,r,r["generation"])
             finally:
                 self.gate.api.clear(job)

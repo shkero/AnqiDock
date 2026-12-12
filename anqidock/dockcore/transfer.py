@@ -164,11 +164,15 @@ def _stage_lock(stage_dir: Path) -> Iterator[None]:
     lock_file_path = stage_dir / ".lock"
 
     with tlock:
+        if stage_dir.resolve() != stage_dir.absolute() or lock_file_path.is_symlink():
+            raise TransferSecurityError("unsafe staging directory or lock")
         stage_dir.mkdir(parents=True, exist_ok=True)
+        if (stage_dir/"chunks").is_symlink():
+            raise TransferSecurityError("staging chunks must be private")
         _safe_chmod(stage_dir, 0o700)
         fd = os.open(
             str(lock_file_path),
-            os.O_CREAT | os.O_RDWR,
+            os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
             0o600,
         )
         try:
@@ -1095,7 +1099,6 @@ def receive(
     rate_limit_bps: Optional[int] = None,
     max_chunk_bytes: int = _DEFAULT_MAX_CHUNK_BYTES,
     state_dir: Optional[_PathLike] = None,
-    allow_new_generation: bool = False,
 ) -> bool:
     """Receive, verify, persist, and reassemble a single chunk of an immutable snapshot.
 
@@ -1204,6 +1207,8 @@ def receive(
         now = time.time()
 
         if state is None:
+            if dest_path.exists():
+                raise TransferGenerationError("refusing to replace an existing artifact")
             state = {
                 "version": 1,
                 "generation": generation,
@@ -1228,26 +1233,7 @@ def receive(
                 )
 
             if state.get("completed"):
-                if not allow_new_generation:
-                    raise TransferGenerationError(
-                        f"dest already finalized by generation {state.get('generation')!r}; "
-                        f"refusing unapproved generation {generation!r}"
-                    )
-                # Explicit new generation after completion: clear residual chunks, keep tombstone history
-                shutil.rmtree(stage_dir / "chunks", ignore_errors=True)
-                state = {
-                    "version": 1,
-                    "generation": generation,
-                    "total_bytes": tot,
-                    "full_sha256": expected_full_sha,
-                    "quota": qta,
-                    "received_chunks": {},
-                    "received_bytes": 0,
-                    "completed": False,
-                    "completed_generations": sorted(g for g in completed_gens if isinstance(g, str)),
-                    "created_at": now,
-                    "updated_at": now,
-                }
+                raise TransferGenerationError("a new generation requires a different private destination")
             else:
                 if state.get("generation") != generation:
                     raise TransferGenerationError(
@@ -1308,94 +1294,120 @@ def receive(
         if new_total < tot:
             return False
 
-        num_chunks = len(received_chunks)
-        expected_indices = {str(i) for i in range(num_chunks)}
-        if set(received_chunks.keys()) != expected_indices:
-            # All bytes accounted for mathematically shouldn't happen with gaps unless 0-byte chunks,
-            # but fail closed if any gap exists.
+        return _finalize(dest_path, stage_dir, state)
+
+
+def recover_finalization(dest_path: Path, generation: str, sha: str, size: int) -> bool:
+    """Resume an interrupted assembly without resubmitting the last (already journaled) chunk."""
+    stage_dir = _default_stage_dir(dest_path)
+    with _stage_lock(stage_dir):
+        state = _load_state(stage_dir)
+        if not state or state["generation"] != generation or state["full_sha256"] != sha:
+            raise TransferGenerationError("session metadata changed")
+        if state["total_bytes"] != size or state["received_bytes"] != size:
+            raise TransferIntegrityError("payload incomplete")
+        if state["completed"]:
+            return dest_path.is_file() and sha256_file(dest_path) == sha
+        return _finalize(dest_path, stage_dir, state)
+
+
+def _finalize(dest_path: Path, stage_dir: Path, state: dict[str, Any]) -> bool:
+    received_chunks = state["received_chunks"]
+    tot, generation = state["total_bytes"], state["generation"]
+    expected_full_sha = state["full_sha256"]
+    num_chunks = len(received_chunks)
+    expected_indices = {str(i) for i in range(num_chunks)}
+    if set(received_chunks.keys()) != expected_indices:
+        # All bytes accounted for mathematically shouldn't happen with gaps unless 0-byte chunks,
+        # but fail closed if any gap exists.
+        raise TransferIntegrityError(
+            f"non-contiguous chunk indices for generation {generation!r}"
+        )
+
+    # Reassemble in exact index order into a private sibling temp file,
+    # re-verifying EVERY persisted chunk (defends against disk truncation/tampering
+    # between process restarts) AND verifying full_sha256 + total_bytes.
+    tmp_fd, tmp_assembled_name = tempfile.mkstemp(
+        prefix=f".{dest_path.name}.assemble-",
+        suffix=".tmp",
+        dir=str(dest_path.parent),
+    )
+    tmp_assembled = Path(tmp_assembled_name)
+    _safe_chmod(tmp_assembled, 0o600)
+
+    full_hasher = hashlib.sha256()
+    assembled_bytes = 0
+
+    try:
+        with os.fdopen(tmp_fd, "wb") as out_fp:
+            for i in range(num_chunks):
+                meta = received_chunks[str(i)]
+                cpath = _chunk_file_path(stage_dir, i)
+                if os.path.islink(cpath) or not cpath.is_file():
+                    raise TransferIntegrityError(
+                        f"staged chunk {i} missing or invalid during finalization"
+                    )
+                chunk_hasher = hashlib.sha256()
+                chunk_read = 0
+                with open(cpath, "rb") as in_fp:
+                    while True:
+                        buf = in_fp.read(_IO_CHUNK_SIZE)
+                        if not buf:
+                            break
+                        chunk_hasher.update(buf)
+                        full_hasher.update(buf)
+                        out_fp.write(buf)
+                        chunk_read += len(buf)
+                        assembled_bytes += len(buf)
+                if chunk_read != meta["size"]:
+                    raise TransferIntegrityError(
+                        f"staged chunk {i} truncated on disk: "
+                        f"expected {meta['size']}, got {chunk_read}"
+                    )
+                if not hmac.compare_digest(chunk_hasher.hexdigest(), meta["sha256"]):
+                    raise TransferIntegrityError(
+                        f"staged chunk {i} corrupted on disk"
+                    )
+            out_fp.flush()
+            os.fsync(out_fp.fileno())
+
+        if assembled_bytes != tot:
             raise TransferIntegrityError(
-                f"non-contiguous chunk indices for generation {generation!r}"
+                f"assembled size mismatch: expected {tot}, got {assembled_bytes}"
             )
 
-        # Reassemble in exact index order into a private sibling temp file,
-        # re-verifying EVERY persisted chunk (defends against disk truncation/tampering
-        # between process restarts) AND verifying full_sha256 + total_bytes.
-        tmp_fd, tmp_assembled_name = tempfile.mkstemp(
-            prefix=f".{dest_path.name}.assemble-",
-            suffix=".tmp",
-            dir=str(dest_path.parent),
-        )
-        tmp_assembled = Path(tmp_assembled_name)
-        _safe_chmod(tmp_assembled, 0o600)
+        actual_full_sha = full_hasher.hexdigest()
+        if not hmac.compare_digest(actual_full_sha, expected_full_sha):
+            raise TransferIntegrityError(
+                f"full SHA-256 mismatch: expected {expected_full_sha}, got {actual_full_sha}"
+            )
 
-        full_hasher = hashlib.sha256()
-        assembled_bytes = 0
+        if os.path.islink(dest_path):
+            raise TransferSecurityError(f"dest became a symlink before publish: {dest_path}")
 
-        try:
-            with os.fdopen(tmp_fd, "wb") as out_fp:
-                for i in range(num_chunks):
-                    meta = received_chunks[str(i)]
-                    cpath = _chunk_file_path(stage_dir, i)
-                    if os.path.islink(cpath) or not cpath.is_file():
-                        raise TransferIntegrityError(
-                            f"staged chunk {i} missing or invalid during finalization"
-                        )
-                    chunk_hasher = hashlib.sha256()
-                    chunk_read = 0
-                    with open(cpath, "rb") as in_fp:
-                        while True:
-                            buf = in_fp.read(_IO_CHUNK_SIZE)
-                            if not buf:
-                                break
-                            chunk_hasher.update(buf)
-                            full_hasher.update(buf)
-                            out_fp.write(buf)
-                            chunk_read += len(buf)
-                            assembled_bytes += len(buf)
-                    if chunk_read != meta["size"]:
-                        raise TransferIntegrityError(
-                            f"staged chunk {i} truncated on disk: "
-                            f"expected {meta['size']}, got {chunk_read}"
-                        )
-                    if not hmac.compare_digest(chunk_hasher.hexdigest(), meta["sha256"]):
-                        raise TransferIntegrityError(
-                            f"staged chunk {i} corrupted on disk"
-                        )
-                out_fp.flush()
-                os.fsync(out_fp.fileno())
-
-            if assembled_bytes != tot:
-                raise TransferIntegrityError(
-                    f"assembled size mismatch: expected {tot}, got {assembled_bytes}"
-                )
-
-            actual_full_sha = full_hasher.hexdigest()
-            if not hmac.compare_digest(actual_full_sha, expected_full_sha):
-                raise TransferIntegrityError(
-                    f"full SHA-256 mismatch: expected {expected_full_sha}, got {actual_full_sha}"
-                )
-
-            if os.path.islink(dest_path):
-                raise TransferSecurityError(f"dest became a symlink before publish: {dest_path}")
-
+        if dest_path.exists():
+            if not dest_path.is_file() or sha256_file(dest_path) != expected_full_sha:
+                raise TransferIntegrityError("unexpected file at destination")
+            tmp_assembled.unlink()
+        else:
             os.replace(str(tmp_assembled), str(dest_path))
-            _safe_chmod(dest_path, 0o600)
-        except Exception:
-            try:
-                tmp_assembled.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
+        _safe_chmod(dest_path, 0o600)
+    except Exception:
+        try:
+            tmp_assembled.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
-        # Finalized: mark completed tombstone (blocks future replays) and clean chunk files
-        completed_gens = set(state.get("completed_generations", []))
-        completed_gens.add(generation)
-        state["completed"] = True
-        state["completed_generations"] = sorted(completed_gens)
-        state["updated_at"] = time.time()
-        _write_json_atomic(_state_file_path(stage_dir), state)
-        shutil.rmtree(stage_dir / "chunks", ignore_errors=True)
-        return True
+    # Finalized: mark completed tombstone (blocks future replays) and clean chunk files
+    completed_gens = set(state.get("completed_generations", []))
+    completed_gens.add(generation)
+    state["completed"] = True
+    state["completed_generations"] = sorted(completed_gens)
+    state["updated_at"] = time.time()
+    _write_json_atomic(_state_file_path(stage_dir), state)
+    shutil.rmtree(stage_dir / "chunks", ignore_errors=True)
+    return True
 
 
 def get_receive_status(
