@@ -54,7 +54,7 @@ Windows 可用 `Get-FileHash .\dist\anqidock.zip -Algorithm SHA256` 对照旁边
 3. **升级与回退**　先结束活动任务，留存旧版 ZIP 和私有账本的一致副本，再通过相同插件标识升级。安装脚本支持 `install`、`update`、`upgrade`，保留账本。复核目录权限、历史记录与只读状态。如需回退，使用已校验的旧包，先确认该版本能读取现有账本。
 4. **卸载**　用面板的插件卸载入口调用 `uninstall`。存在未结算任务时脚本拒绝卸载。成功时清除临时授权和插件代码，保留私有账本。不会删除站点目录、反代或业务库。不要手工移除账本来绕过保护。
 
-插件目录为 `/www/server/panel/plugin/anqidock`，私有数据目录为 `/www/server/panel/data/anqidock`（0700），主账本 `ledger.sqlite` 为 0600。演练使用独立目录。台账导出为脱敏 JSON 或带 UTF-8 BOM 的 CSV，记录操作、阶段、版本、站点 ID、时间与证据摘要。事件摘要不可用于绕过新鲜复验。
+插件目录为 `/www/server/panel/plugin/anqidock`，私有数据目录为 `/www/server/panel/data/anqidock`（0700），主账本 `ledger.sqlite` 为 0600。演练使用独立目录。台账导出为脱敏 JSON 或带 UTF-8 BOM 的 CSV，记录操作、阶段、版本、时间、主机与实例指纹、双端资源 ID 和证据摘要。事件摘要不可用于绕过新鲜复验。
 
 ## 自动化验收
 
