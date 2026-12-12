@@ -168,7 +168,8 @@ async function panelReadOnly(browser) {
   // Exercise the plugin entry without the simulator's data-role/session attributes.
   await p.route("**/fixture-panel",route=>route.fulfill({
     contentType:"text/html; charset=utf-8",
-    body:'<!doctype html><meta charset="utf-8">'+fs.readFileSync("anqidock/index.html","utf8")
+    body:'<!doctype html><meta charset="utf-8"><script>window.jQuery={ajaxSettings:{headers:{"x-http-token":"fixture-panel-token"}}}</script>'+
+      fs.readFileSync("anqidock/index.html","utf8")
   }));
   await p.route("**/plugin?*",async route=>{
     const req=route.request(), form=new URLSearchParams(req.postData());
@@ -176,6 +177,7 @@ async function panelReadOnly(browser) {
     calls.push([op,data]);
     assert.equal(req.method(),"POST");
     assert.equal(req.headers()["x-anqidock"],"1");
+    assert.equal(req.headers()["x-http-token"],"fixture-panel-token");
     if(op!=="bootstrap") assert.equal(req.headers()["x-anqidock-csrf"],csrf);
     const instance={id:"verified",name:"anqi",port:8001,running:true,sites};
     const content={mode:"panel",writable:false,notice,inspected:123,jobs:[],windows:[],

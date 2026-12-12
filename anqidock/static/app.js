@@ -4,6 +4,8 @@
   if (!root || root.dataset.ready) return;
   root.dataset.ready = "1";
   const role = root.dataset.role;
+  // The panel measures its popup before the asynchronous site list exists.
+  if (!role) root.closest(".layui-layer-page")?.classList.add("anqidock-panel");
   const receiver = role === "target";
   let csrf = root.dataset.session;
   delete root.dataset.session;
@@ -38,14 +40,21 @@
     } else {
       const headers = {"X-AnqiDock":"1","X-Requested-With":"XMLHttpRequest"};
       if (csrf) headers["X-AnqiDock-CSRF"] = csrf;
-      if (window.bt?.request_token) headers["x-http-token"] = window.bt.request_token;
+      // BaoTa 10 sets its token on jQuery in the plugin frame. fetch does not inherit it.
+      const token = window.jQuery?.ajaxSettings?.headers?.["x-http-token"]
+        || window.vite_public_request_token || window.bt?.request_token;
+      if (typeof token === "string" && token) headers["x-http-token"] = token;
       response = await fetch("/plugin?action=a&s=manage&name=anqidock",{method:"POST",headers,
         body:new URLSearchParams({op,payload:JSON.stringify(data)}),credentials:"same-origin",cache:"no-store"});
     }
+    if (!role && response.status >= 500) throw new Error("插件服务出错（HTTP "+response.status+"），请检查面板错误日志和 Python 版本");
     if (!response.ok) throw new Error("请求失败，请核对面板会话与入口权限");
     let result;
     try { result = await response.json(); } catch { throw new Error("管理接口未返回 JSON，请检查插件路由"); }
-    if (!result.ok) throw new Error(result.message || "请求被拒绝");
+    if (!role && result?.status === false && typeof result.msg === "string" && result.msg.includes("权限认证失败")) {
+      throw new Error("宝塔权限认证失败，请刷新面板后重新打开插件，仍失败时请重新登录");
+    }
+    if (!result?.ok) throw new Error(result?.message || "请求被拒绝");
     return result.data;
   }
 
@@ -554,7 +563,7 @@
       case "pair": return pairData("pair");
       case "create": return createForm();
       case "repair": return createPreview({uid,site:id});
-      case "manual": return modal("补录并核验实例",input("path","Go 项目目录","","text",'placeholder="/www/wwwroot/anqi"')+
+      case "manual": return modal("补录并核验实例",input("path","Go 项目目录或程序文件","","text",'placeholder="/www/wwwroot/anqicms"')+
         input("port","监听端口",8001,"number",'min="1" max="65535"'),"只读核验",async()=>{
           const config={path:value("path"),port:Number(value("port"))};
           await refresh("discover",config);
@@ -648,7 +657,11 @@
     }
   });
   async function boot() {
-    if (!role) csrf=(await rpc("bootstrap")).csrf;
+    if (!role) {
+      const session=await rpc("bootstrap");
+      csrf=session.csrf;
+      if (session.version) root.dataset.backendVersion=session.version;
+    }
     await refresh();
     let running=false;
     const poll=setInterval(async()=>{

@@ -1,3 +1,10 @@
+.layui-layer-page.anqidock-panel {
+  width:min(1200px,calc(100vw - 48px)) !important;
+  left:50% !important; top:50% !important; transform:translate(-50%,-50%);
+}
+.layui-layer-page.anqidock-panel > .layui-layer-content {
+  max-height:calc(100vh - 90px); overflow:auto;
+}
 #anqidock {
   --ink:#23262b; --sub:#616970; --line:#e6e9ed; --soft:#f7f8f9; --accent:#c45114;
   --green:#19725b; --warn:#ad460c; --indigo:#4757ad; --pad:28px; --gap:16px;
@@ -31,7 +38,7 @@
 #anqidock nav button[aria-current=page]::after { content:""; position:absolute; inset:auto 0 -1px; height:2.5px; border-radius:4px; background:#df6325 }
 #anqidock .summary { margin-left:auto; font-size:13px; color:var(--sub); white-space:nowrap }
 #anqidock .summary b { color:var(--ink); font-weight:600 }
-#anqidock .dot { width:7px; height:7px; margin-left:7px; background:#27946d; border-radius:50% }
+#anqidock .dot { position:static; width:7px; height:7px; margin-left:7px; background:#27946d; border-radius:50% }
 #anqidock .dot.off { background:#888f98 }
 #anqidock .tag { gap:5px; color:var(--green); margin-left:5px; padding-left:13px; border-left:1px solid #dce0e4 }
 #anqidock .tools { gap:10px }
@@ -72,6 +79,7 @@
   overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#c7ccd2 transparent;
 }
 #anqidock .scroller { height:532px; height:clamp(456px,round(down,calc(100vh - 286px),38px),570px); scroll-padding-block:4px; scrollbar-gutter:stable }
+.anqidock-panel #anqidock .scroller { height:clamp(190px,calc(100vh - 390px),570px) }
 #anqidock .group { padding:8px 18px; background:#f2f4f6; color:var(--sub); font-size:12px }
 #anqidock .listing:has(.selected) .scroller { padding-bottom:32px; scroll-padding-bottom:28px }
 #anqidock .grid.data { cursor:pointer }
