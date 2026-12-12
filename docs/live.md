@@ -8,7 +8,7 @@
 
 `anqidock.dockcore.live` 仅负责当前宝塔服务器上的**只读探测与四端状态对账**，不执行任何建站、改库、反代增删、进程重启或跨机通信操作：
 
-1. **延迟导入与标准库零外部依赖**：模块顶层仅依赖 Python 3.9+ 标准库；宝塔内部 `public` 模块与 `pymysql` 均在调用 `discover()` 时按需延迟导入，缺失时安全降级为 `unknown` 证据而非崩溃。
+1. **延迟导入**　本机只读模块顶层兼容 Python 3.7 标准库。宝塔内部 `public` 模块与 `pymysql` 均在调用 `discover()` 时按需延迟导入，缺失时标为 `unknown`。双端演练仍需 Python 3.9 或更高版本。
 2. **严禁外部命令与数据库写操作**：
    - 不导入、不调用 `subprocess`、`os.system`、`os.popen` 或 `public.ExecShell`。
    - 对宝塔面板仅执行 `public.M('sites' | 'domain' | 'databases' | 'backup').field(...).order(...).select()` 只读查询（且从不查询 `databases.password` 列）。
@@ -35,7 +35,10 @@ snapshot_8001 = live.discover(port=8001)
 
 # 3. 手工补录路径与端口（强制归属核验与 config.json 端口交叉比对）
 manual_snapshot = live.discover(path="/www/wwwroot/anqicms", port=8001)
+from_binary = live.discover(path="/www/wwwroot/anqicms/anqicms", port=8001)
 ```
+
+宝塔 Go 项目的「根目录」字段可能指向程序文件。发现流程将登记路径和补录路径统一解析为受控目录，按这个目录匹配登记、去重并计算实例指纹。文件形式须先通过父目录、普通文件、执行权限和程序头校验。只读程序的前 64 字节，不受整个程序大小影响。配置和反代文件仍需完整读取并满足原有大小限制。归属校验先于读取配置和连接主库。
 
 可选测试/适配注入关键字参数（生产环境无需传参）：
 - `allowed_roots`: 受控站点根目录列表（实机默认 `("/www/wwwroot", "/www/server/go_project", "/www/dk_project")` 及面板 `sites_path`）。
