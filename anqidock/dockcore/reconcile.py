@@ -385,7 +385,7 @@ def _candidate_hosts(*raw_values):
     return out
 
 
-def _index_panel_sites(panel_snap):
+def _index_panel_sites(panel_snap, exclude_go_id=None):
     all_sites = (
         list(panel_snap.get("proxies") or [])
         + list(panel_snap.get("other_sites") or [])
@@ -395,11 +395,13 @@ def _index_panel_sites(panel_snap):
     hosts = set()
     ids = set()
     for bs in all_sites:
-        if bs.get("id") is not None:
-            ids.add(bs.get("id"))
-        pk = norm_path_key(bs.get("path") or "")
-        if pk:
-            paths.add(pk)
+        bid = bs.get("id")
+        if bid is not None:
+            ids.add(bid)
+        if exclude_go_id is None or bid != exclude_go_id:
+            pk = norm_path_key(bs.get("path") or "")
+            if pk:
+                paths.add(pk)
         for d in bs.get("domains") or ():
             ch = canon_host(d)
             if ch:
@@ -471,7 +473,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         d for d in (panel_snap.get("databases") or [])
         if str(d.get("name") or "").strip().lower() == db_name.lower()
     ]
-    if len(db_rows) == 0 and sub_db_info.get("state") != "ok":
+    if len(db_rows) == 0:
         bt_paths, bt_hosts, bt_ids = _index_panel_sites(panel_snap)
         root_key = norm_path_key(root_path)
         cand_hosts = {canon_host(h) for h in hosts if canon_host(h)} | _candidate_hosts(domain, os.path.basename((root_path or "").rstrip("/\\")))
@@ -596,14 +598,18 @@ def reconcile_instance(
 
     rows = list(main_db.get("rows") or [])
     valid_ids = {int(r["id"]) for r in rows}
-    parent_ids = {int(r.get("parent") or 0) for r in rows if int(r.get("parent") or 0) > 0}
     main_db_name = str(inst_meta.get("main_db") or "").strip().lower()
+    panel_go_id = panel_go.get("id") if isinstance(panel_go, dict) else None
     panel_tables_ok = (
         panel_snap.get("sites_state") == "ok"
         and panel_snap.get("domains_state") == "ok"
         and panel_snap.get("databases_state") == "ok"
     )
-    bt_paths, bt_hosts, _ = _index_panel_sites(panel_snap) if panel_tables_ok else (set(), set(), set())
+    bt_paths, bt_hosts, _ = (
+        _index_panel_sites(panel_snap, exclude_go_id=panel_go_id)
+        if panel_tables_ok
+        else (set(), set(), set())
+    )
 
     db_counts = {}
     user_counts = {}
@@ -629,7 +635,6 @@ def reconcile_instance(
     sites = []
     claimed_proxy_ids = set()
     unknown_db_sids = set()
-    stale_candidates = {}
 
     for r in sorted(rows, key=lambda item: int(item["id"])):
         sid = int(r["id"])
@@ -795,33 +800,28 @@ def reconcile_instance(
             or d_info.get("invalid")
         )
 
-        db_missing = bool(sub.get("db_missing")) or (
-            sub.get("state") == "bad" and "1049" in str(sub.get("error") or "")
+        # Simple rule: in main-DB `websites` (`sid > 1`), absent from BOTH Baota websites and Baota databases
+        is_main_db = bool(r.get("use_default")) or (bool(db_name) and db_name.lower() == main_db_name)
+        in_baota_db = is_main_db or len(matches) > 0
+        site_hosts = {canon_host(h) for h in cms_hosts if canon_host(h)} | _candidate_hosts(
+            r.get("name"), os.path.basename((root_path or "").rstrip("/\\"))
         )
-        db_dead = db_missing or (sub.get("state") == "unknown" and bool(sub.get("auth_denied")))
-        if (
-            panel_tables_ok
-            and sid > 1
-            and not host_only
-            and parent_id == 0
-            and sid not in parent_ids
-            and not shared_db
-            and not shared_root
-            and not shared_user
-            and not r.get("use_default")
-            and bool(db_name)
-            and r.get("mysql_valid", True)
-            and db_name.lower() != main_db_name
-            and len(matches) == 0
-            and db_dead
-            and proxy_id is None
-            and d_info.get("state") != "unknown"
-            and not d_info.get("invalid")
-        ):
-            root_key = norm_path_key(root_path)
-            cand_hosts = _candidate_hosts(r.get("name"), os.path.basename((root_path or "").rstrip("/\\")))
-            if not (root_key and root_key in bt_paths) and not (cand_hosts & bt_hosts):
-                stale_candidates[sid] = (cand_hosts, bool(d_info.get("exists")))
+        root_key = norm_path_key(root_path)
+        in_baota_sites = (
+            proxy_id is not None
+            or bool(root_key and root_key in bt_paths)
+            or bool(site_hosts & bt_hosts)
+        )
+        stale = bool(panel_tables_ok and sid > 1 and not host_only and not in_baota_db and not in_baota_sites)
+        if stale:
+            unknown_db_sids.discard(sid)
+            dir_ok = d_info.get("state") == "ok" and d_info.get("exists") and not d_info.get("invalid")
+            checks = ["bad", "bad", "bad", "ok" if dir_ok else "bad"]
+            issues = ["宝塔面板中已无对应网站与数据库，主库仍保留残留记录"]
+            if d_info.get("exists"):
+                issues.append("磁盘目录仍在，移除记录不会删除现有文件")
+            protect_reasons = []
+            protected = False
 
         proxy_ps = next((p.get("ps") for p in panel_snap.get("proxies", [])
                          if proxy_id is not None and p.get("id") == proxy_id), "")
@@ -848,7 +848,7 @@ def reconcile_instance(
             "scheme": scheme,
             "backup": backup,
             "db_registered": db_registered,
-            "stale": False,
+            "stale": stale,
             "use_default_db_auth": bool(r.get("use_default")),
             "shared_db_user": shared_user,
             "shared_db": shared_db,
@@ -864,36 +864,12 @@ def reconcile_instance(
             claimed_proxy_ids.add(p_site["proxy_id"])
         sites.append(p_site)
 
-    # Unclaimed proxies pointing to this port (or with unreadable proxy metadata)
+    # Guard unclaimed proxies pointing to this port when any non-stale subsite DB is `unknown`
     unclaimed_on_port = [
         p for p in (panel_snap.get("proxies") or [])
         if p.get("id") not in claimed_proxy_ids
         and any(r.get("upstream_port") == port and is_local_host(r.get("upstream_host") or "") for r in (p.get("rules") or []))
     ]
-    unclaimed_ambiguous = bool(unclaimed_on_port) or any(
-        p.get("id") not in claimed_proxy_ids and p.get("meta_state") == "unknown"
-        for p in (panel_snap.get("proxies") or [])
-    )
-
-    for s in sites:
-        if s.get("stage"):
-            continue
-        cand = stale_candidates.get(s["id"])
-        if cand is None:
-            continue
-        cand_hosts, dir_exists = cand
-        if not cand_hosts and unclaimed_ambiguous:
-            continue
-        unknown_db_sids.discard(s["id"])
-        s["stale"] = True
-        s["checks"] = ["bad", "bad", "bad", "ok" if (dir_exists and s["checks"][3] == "ok") else "bad"]
-        stale_issues = ["宝塔面板中的对应网站与数据库均已删除，主库仍保留残留记录"]
-        if dir_exists:
-            stale_issues.append("磁盘目录仍在，移除记录不会删除现有文件")
-        s["issues"] = stale_issues
-        s["protect_reasons"] = []
-        s["protected"] = False
-
     if unclaimed_on_port and unknown_db_sids:
         evidence.append("因存在未完成核对的子库，指向 :" + str(port) + " 的未匹配反代严禁判定为孤儿反代")
 

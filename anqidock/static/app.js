@@ -496,8 +496,8 @@
     const title = siteTitle(s);
     const label = s.name && s.name !== title ? `${title}（${s.name}）` : title;
     const safety = s.todo
-      ? "宝塔面板中的对应网站与数据库均已删除。确认后仅移除此条失效待办记录，不会删除磁盘上的任何现有文件。"
-      : "宝塔面板中的对应网站与数据库均已删除。确认后仅从 AnqiCMS 主库移除此条失效登记，不重启运行中实例，也不会删除磁盘上的任何现有文件。";
+      ? "宝塔面板中已无该站点与数据库。确认后移除此条待办记录，不删除磁盘现有文件。"
+      : "宝塔面板中已无该站点与数据库。确认后直接从 AnqiCMS 主库 websites 表删除此记录（不重启实例，不删除磁盘文件）。";
     modal(
       s.todo ? "移除失效待办记录" : "移除主库残留记录",
       manifest(["站点标识","数据库","站点目录"], [[`<b class="nowrap">${esc(label)}</b>`, `<span class="nowrap mono">${esc(s.db||"—")}</span>`, `<span class="mono">${esc(s.root||"—")}</span>`]]) + notice(safety),

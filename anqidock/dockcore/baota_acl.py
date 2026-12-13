@@ -217,14 +217,10 @@ def _extract_proxy_meta(meta):
     return {"rules": rules, "ssl_enabled": ssl_enabled, "redirects": redirects, "custom_rules": custom}
 
 
-def _mysql_errno(exc):
-    if getattr(exc, "args", None) and isinstance(exc.args[0], int):
-        return exc.args[0]
-    return None
-
-
 def _classify_mysql_err(exc, db_name):
-    errno = _mysql_errno(exc)
+    errno = None
+    if getattr(exc, "args", None) and isinstance(exc.args[0], int):
+        errno = exc.args[0]
     if errno == 1049:
         return "bad", "数据库 " + str(db_name) + " 不存在 (MySQL 1049)"
     if errno == 1146:
@@ -776,27 +772,24 @@ class PanelService(object):
             "templates_with_index": templates_with_index,
         }
 
-    def _connect_mysql(self, cfg, autocommit=True, with_errno=False):
-        def ret(st, conn, err, code=None):
-            return (st, conn, err, code) if with_errno else (st, conn, err)
-
+    def _connect_mysql(self, cfg, autocommit=True):
         db_name = str(cfg.get("database") or "").strip()
         user = str(cfg.get("user") or "").strip()
         password = str(cfg.get("password") or "")
         host = str(cfg.get("host") or "127.0.0.1").strip() or "127.0.0.1"
         if not db_name:
-            return ret("bad", None, "数据库名称为空")
+            return "bad", None, "数据库名称为空"
         if not reconcile.is_local_host(host):
-            return ret("bad", None, "拒绝连接非本机数据库地址")
+            return "bad", None, "拒绝连接非本机数据库地址"
         try:
             port = int(cfg.get("port") or DEFAULT_MYSQL_PORT)
             if not (1 <= port <= 65535):
-                return ret("bad", None, "数据库端口无效")
+                return "bad", None, "数据库端口无效"
         except (TypeError, ValueError):
-            return ret("bad", None, "数据库端口配置无效")
+            return "bad", None, "数据库端口配置无效"
         connect_fn = self.runtime.mysql_connect()
         if connect_fn is None:
-            return ret("unknown", None, "缺少 pymysql 模块，无法核对数据库")
+            return "unknown", None, "缺少 pymysql 模块，无法核对数据库"
         connect_host = "127.0.0.1" if host.lower() in ("", "localhost") else host.strip("[]")
         try:
             conn = connect_fn(
@@ -812,10 +805,10 @@ class PanelService(object):
                 autocommit=autocommit,
                 local_infile=False,
             )
-            return ret("ok", conn, None)
+            return "ok", conn, None
         except Exception as exc:
             st, reason = _classify_mysql_err(exc, db_name)
-            return ret(st, None, reason, _mysql_errno(exc))
+            return st, None, reason
 
     def _query_main_websites(self, mysql_cfg):
         st, conn, err = self._connect_mysql(mysql_cfg, autocommit=True)
@@ -888,14 +881,9 @@ class PanelService(object):
 
     def _query_subsite_readonly(self, sub_mysql):
         """Strictly read-only (`SHOW TABLES` & `SELECT`) inspection of a subsite database."""
-        st, conn, err, errno = self._connect_mysql(sub_mysql, autocommit=True, with_errno=True)
+        st, conn, err = self._connect_mysql(sub_mysql, autocommit=True)
         if st != "ok" or conn is None:
-            return {
-                "state": st,
-                "error": err,
-                "auth_denied": errno in (1044, 1045),
-                "db_missing": errno == 1049,
-            }
+            return {"state": st, "error": err}
         db_name = sub_mysql.get("database")
         cur = None
         try:
@@ -1833,8 +1821,8 @@ class PanelService(object):
             w_site = next((s for s in inst.get("sites") or [] if not s.get("stage") and int(s["id"]) == sid), None)
             require(w_site is not None, "未找到该站点记录，可能已被移除")
             require(
-                w_site.get("stale") is True and not w_site.get("protected"),
-                "该站点仍有关联的宝塔网站或数据库，或状态尚未确认，禁止直接移除主库记录",
+                w_site.get("stale") is True,
+                "该站点在宝塔面板中仍有关联网站或数据库，无法直接移除主库记录",
             )
             self._delete_website_row(meta, sid, strict=True)
             label = next(
