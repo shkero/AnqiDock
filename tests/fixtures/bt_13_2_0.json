@@ -1,0 +1,361 @@
+{
+  "meta": {
+    "baota_version": "13.2.0",
+    "python_version": "3.13.14",
+    "anqicms_version": "3.6.6",
+    "capabilities": {
+      "public_to_dict_obj": true,
+      "public_dict_obj": true,
+      "proxy_has_set_site_stop": true,
+      "panel_site_stop_start": true,
+      "go_has_restart_project": true,
+      "go_restart_stops_strictly": false,
+      "db_password_auto_decrypted_by_public_M": true,
+      "startup_endpoint_status": 404
+    },
+    "websites_columns": [
+      "id",
+      "created_time",
+      "updated_time",
+      "root_path",
+      "name",
+      "mysql",
+      "token_secret",
+      "status",
+      "parent_id",
+      "sync_time",
+      "language_icon"
+    ],
+    "settings_columns": [
+      "key",
+      "value"
+    ],
+    "config_top_keys": [
+      "mysql",
+      "server",
+      "sparks"
+    ]
+  },
+  "tables": {
+    "sites": [
+      {
+        "id": 2,
+        "name": "anqicms_go",
+        "path": "/www/wwwroot/anqicms",
+        "status": "1",
+        "ps": "AnQiCMS Go instance",
+        "addtime": "2025-03-01 13:17:31",
+        "type_id": 0,
+        "edate": "0000-00-00",
+        "project_type": "Go",
+        "project_config": "{\"ssl_path\": \"/www/wwwroot/java_node_ssl\", \"project_name\": \"anqicms_go\", \"project_exe\": \"/www/wwwroot/anqicms/anqicms\", \"bind_extranet\": 1, \"domains\": [], \"project_cmd\": \"/www/wwwroot/anqicms/anqicms\", \"is_power_on\": true, \"run_user\": \"www\", \"port\": 8001, \"project_path\": \"/www/wwwroot/anqicms\", \"log_path\": \"/www/wwwlogs/go\", \"porject_log\": 1, \"web_log\": 1, \"env_file\": \"\", \"env_list\": []}",
+        "rname": ""
+      },
+      {
+        "id": 11,
+        "name": "alpha.example.cn",
+        "path": "/www/wwwroot/alpha.example.cn",
+        "status": "1",
+        "ps": "alpha.example.cn",
+        "addtime": "2025-03-01 13:20:00",
+        "type_id": 0,
+        "edate": "0000-00-00",
+        "project_type": "proxy",
+        "project_config": "{\"site_name\": \"\", \"domain_list\": [], \"primary_port\": \"\", \"site_port\": [], \"https_port\": \"443\", \"site_path\": \"\", \"ssl_info\": {\"ssl_status\": false, \"force_https\": false}, \"proxy_info\": [], \"redirect\": [], \"sub_filter\": {\"sub_filter_str\": []}}",
+        "rname": ""
+      },
+      {
+        "id": 12,
+        "name": "beta.example.cn",
+        "path": "/www/wwwroot/beta.example.cn",
+        "status": "1",
+        "ps": "beta.example.cn",
+        "addtime": "2025-03-01 13:25:00",
+        "type_id": 0,
+        "edate": "0000-00-00",
+        "project_type": "proxy",
+        "project_config": "{\"site_name\": \"\", \"domain_list\": [], \"proxy_info\": []}",
+        "rname": ""
+      }
+    ],
+    "domain": [
+      {
+        "id": 101,
+        "pid": 11,
+        "name": "alpha.example.cn",
+        "port": 80,
+        "addtime": "2025-03-01 13:20:00"
+      },
+      {
+        "id": 102,
+        "pid": 11,
+        "name": "www.alpha.example.cn",
+        "port": 80,
+        "addtime": "2025-03-01 13:20:00"
+      },
+      {
+        "id": 103,
+        "pid": 12,
+        "name": "beta.example.cn",
+        "port": 80,
+        "addtime": "2025-03-01 13:25:00"
+      },
+      {
+        "id": 104,
+        "pid": 12,
+        "name": "www.beta.example.cn",
+        "port": 80,
+        "addtime": "2025-03-01 13:25:00"
+      }
+    ],
+    "databases": [
+      {
+        "id": 201,
+        "pid": 0,
+        "name": "anqicms_main",
+        "username": "anqicms_main",
+        "accept": "127.0.0.1",
+        "ps": "main",
+        "addtime": "2025-03-01",
+        "db_type": 0,
+        "sid": 0,
+        "type": "MySQL",
+        "type_id": 0
+      },
+      {
+        "id": 202,
+        "pid": 0,
+        "name": "alpha_example_cn",
+        "username": "alpha_example_cn",
+        "accept": "127.0.0.1",
+        "ps": "alpha",
+        "addtime": "2025-03-01",
+        "db_type": 0,
+        "sid": 0,
+        "type": "MySQL",
+        "type_id": 0
+      },
+      {
+        "id": 203,
+        "pid": 0,
+        "name": "beta_example_cn",
+        "username": "beta_example_cn",
+        "accept": "127.0.0.1",
+        "ps": "beta",
+        "addtime": "2025-03-01",
+        "db_type": 0,
+        "sid": 0,
+        "type": "MySQL",
+        "type_id": 0
+      }
+    ],
+    "backup": [
+      {
+        "id": 301,
+        "type": 1,
+        "name": "db_alpha_example_cn.sql.gz",
+        "pid": 202,
+        "filename": "/www/backup/database/db_alpha_example_cn.sql.gz",
+        "size": 245760,
+        "addtime": "2026-12-12 02:00:00"
+      },
+      {
+        "id": 302,
+        "type": 0,
+        "name": "web_alpha.example.cn.tar.gz",
+        "pid": 11,
+        "filename": "/www/backup/site/web_alpha.example.cn.tar.gz",
+        "size": 1048576,
+        "addtime": "2026-12-12 02:05:00"
+      }
+    ]
+  },
+  "proxy_project_json": {
+    "alpha.example.cn": {
+      "site_name": "alpha.example.cn",
+      "domain_list": [
+        "alpha.example.cn",
+        "www.alpha.example.cn"
+      ],
+      "primary_port": "80",
+      "site_port": [
+        "80"
+      ],
+      "https_port": "443",
+      "site_path": "/www/wwwroot/alpha.example.cn",
+      "ssl_info": {
+        "ssl_status": true,
+        "force_https": true
+      },
+      "redirect": [],
+      "sub_filter": {
+        "sub_filter_str": []
+      },
+      "proxy_info": [
+        {
+          "proxy_path": "/",
+          "proxy_type": "http",
+          "proxy_pass": "http://127.0.0.1:8001",
+          "proxy_host": "www.alpha.example.cn",
+          "proxy_status": true,
+          "sub_filter": {
+            "sub_filter_str": []
+          },
+          "custom_conf": "",
+          "remark": ""
+        }
+      ]
+    },
+    "beta.example.cn": {
+      "site_name": "beta.example.cn",
+      "domain_list": [
+        "beta.example.cn",
+        "www.beta.example.cn"
+      ],
+      "primary_port": "80",
+      "site_port": [
+        "80"
+      ],
+      "https_port": "443",
+      "site_path": "/www/wwwroot/beta.example.cn",
+      "ssl_info": {
+        "ssl_status": true,
+        "force_https": true
+      },
+      "redirect": [
+        {
+          "redirectdomain": [
+            "beta.example.cn"
+          ],
+          "tourl": "https://www.beta.example.cn",
+          "redirecttype": "301"
+        }
+      ],
+      "sub_filter": {
+        "sub_filter_str": []
+      },
+      "proxy_info": [
+        {
+          "proxy_path": "/",
+          "proxy_type": "http",
+          "proxy_pass": "http://127.0.0.1:8001",
+          "proxy_host": "$http_host",
+          "proxy_status": true,
+          "sub_filter": {
+            "sub_filter_str": []
+          },
+          "custom_conf": "",
+          "remark": ""
+        }
+      ]
+    }
+  },
+  "anqicms": {
+    "config_json": {
+      "server": {
+        "env": "production",
+        "port": 8001,
+        "log_level": "error"
+      },
+      "mysql": {
+        "database": "anqicms_main",
+        "host": "127.0.0.1",
+        "port": 3306,
+        "user": "anqicms_main",
+        "password": "<FIXTURE_MAIN_DB_PWD>",
+        "use_default": false
+      }
+    },
+    "websites": [
+      {
+        "id": 1,
+        "name": "Default Website",
+        "root_path": "/www/wwwroot/anqicms",
+        "mysql": "",
+        "status": 1,
+        "parent_id": 0
+      },
+      {
+        "id": 2,
+        "name": "Alpha",
+        "root_path": "/www/wwwroot/alpha.example.cn",
+        "mysql": "{\"database\": \"alpha_example_cn\", \"host\": \"127.0.0.1\", \"port\": 3306, \"user\": \"alpha_example_cn\", \"password\": \"<FIXTURE_SUB1_PWD>\", \"use_default\": false}",
+        "status": 1,
+        "parent_id": 0
+      },
+      {
+        "id": 3,
+        "name": "Beta",
+        "root_path": "/www/wwwroot/beta.example.cn",
+        "mysql": "{\"database\": \"beta_example_cn\", \"host\": \"127.0.0.1\", \"port\": 3306, \"user\": \"beta_example_cn\", \"password\": \"<FIXTURE_SUB2_PWD>\", \"use_default\": false}",
+        "status": 1,
+        "parent_id": 0
+      }
+    ],
+    "subsites": {
+      "anqicms_main": {
+        "tables": [
+          "admins",
+          "settings",
+          "websites"
+        ],
+        "admin_count": 1,
+        "settings": {
+          "system": {
+            "base_url": "https://primary.example.cn",
+            "site_name": "Primary",
+            "template_name": "default"
+          },
+          "index": {
+            "seo_title": "Primary Home"
+          },
+          "storage": {
+            "storage_type": "local"
+          }
+        }
+      },
+      "alpha_example_cn": {
+        "tables": [
+          "admins",
+          "settings",
+          "archives"
+        ],
+        "admin_count": 1,
+        "settings": {
+          "system": {
+            "base_url": "https://www.alpha.example.cn",
+            "site_name": "Alpha Site",
+            "template_name": "corp"
+          },
+          "index": {
+            "seo_title": "Alpha Official"
+          },
+          "storage": {
+            "storage_type": "local"
+          }
+        }
+      },
+      "beta_example_cn": {
+        "tables": [
+          "admins",
+          "settings",
+          "archives"
+        ],
+        "admin_count": 1,
+        "settings": {
+          "system": {
+            "base_url": "https://www.beta.example.cn",
+            "site_name": "Beta Site",
+            "template_name": "default"
+          },
+          "index": {
+            "seo_title": "Beta Official"
+          },
+          "storage": {
+            "storage_type": "local"
+          }
+        }
+      }
+    }
+  }
+}

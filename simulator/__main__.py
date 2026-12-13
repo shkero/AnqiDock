@@ -91,7 +91,7 @@ def make_server(lab, port=0):
             return self.reply("{}", status=404)
 
         def do_POST(self):
-            role = self.path.removeprefix("/rpc/")
+            role = self.path[5:] if self.path.startswith("/rpc/") else ""
             if (
                 self.path != "/rpc/" + role
                 or role not in tokens

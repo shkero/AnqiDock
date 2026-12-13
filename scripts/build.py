@@ -23,7 +23,7 @@ MANIFEST = (
     "static/app.js",
     *(
         "dockcore/" + name + ".py"
-        for name in "__init__ domains guard ledger live local panel probe rpc views".split()
+        for name in "__init__ baota_acl domains guard probe reconcile rpc state".split()
     ),
 )
 

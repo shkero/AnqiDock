@@ -1,12 +1,12 @@
-"""Only plugin code may be removed. The ledger and every site survive uninstallation."""
+"""Only plugin code may be removed. Private state and every site survive uninstallation."""
 
 import os
+from pathlib import Path
 import shutil
 import sys
-from pathlib import Path
 
 from dockcore.guard import Denied, require
-from dockcore.ledger import Ledger
+from dockcore.state import StateStore
 
 
 def lifecycle(action, panel):
@@ -20,11 +20,10 @@ def lifecycle(action, panel):
     )
     require(action in ("install", "update", "upgrade", "uninstall"), "不支持此操作")
     os.umask(0o077)
-    store = Ledger(panel / "data/anqidock")
+    StateStore(panel / "data/anqidock")
     if action == "uninstall":
-        store.uninstall()
-        shutil.rmtree(plugin)
-        print("已卸载插件并保留私有账本与全部业务资源")
+        shutil.rmtree(str(plugin))
+        print("已卸载插件并保留私有状态目录与全部业务资源")
     else:
         print("AnqiDock 已安装。可在面板中巡检分站、准备空库与停用反代并验证启用。")
 
