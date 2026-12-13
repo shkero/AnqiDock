@@ -1,10 +1,9 @@
-"""Single-host persistent rehearsal backend reusing production `PanelService`."""
+"""Canonical single-host Baota + MySQL in-memory/persistent Fake for rehearsal & tests."""
 
 import json
 from pathlib import Path
 
-from anqidock.dockcore import baota_acl
-from anqidock.dockcore.domains import normalize
+from anqidock.dockcore import baota_acl, reconcile
 from anqidock.dockcore.state import StateStore, private_dir
 
 NAMES = (
@@ -18,53 +17,136 @@ NAMES = (
 
 
 class LabHost(object):
-    """Lightweight disk-persisted Baota + MySQL double feeding the real `PanelService`."""
+    """Canonical Baota + MySQL fake driving `PanelService` across rehearsal & tests."""
 
-    def __init__(self, base_dir, count=26, instances=1, clock=None, anomalies=True):
+    def __init__(
+        self,
+        base_dir,
+        count=26,
+        instances=1,
+        clock=None,
+        anomalies=True,
+        persist=False,
+        use_bt10_stop=False,
+        _raw_init=False,
+    ):
         self.base = private_dir(base_dir)
         self.wwwroot = private_dir(self.base / "wwwroot")
         self.proxy_meta = private_dir(self.base / "proxy_project")
-        self.dbs_dir = private_dir(self.base / "dbs")
         self.meta_file = self.base / "lab_host.json"
+        self.persist = bool(persist)
+        self.use_bt10_stop = bool(use_bt10_stop)
         store_kwargs = {"clock": clock} if clock is not None else {}
         self.store = StateStore(self.base / "state", **store_kwargs)
 
-        if self.meta_file.exists():
+        self.restarts = 0
+        self.fault = None
+        self.startup_status = 200
+        if _raw_init:
+            self.data = {"seq": 40, "sites": [], "domains": [], "databases": [], "instances": {}, "subsites": {}}
+            self.service = None
+            return
+
+        if self.persist and self.meta_file.exists():
             self.data = json.loads(self.meta_file.read_text("utf-8"))
         else:
-            self.data = {"seq": 40, "sites": [], "domains": [], "databases": [], "instances": {}}
+            self.data = {"seq": 40, "sites": [], "domains": [], "databases": [], "instances": {}, "subsites": {}}
             self._seed(count=count, instances=instances, anomalies=anomalies)
             self._save()
-        self.live_ports = {}
-        self._refresh_all_go()
         self.service = self._build_service()
 
-    def _save(self):
-        self.meta_file.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), "utf-8")
+    @classmethod
+    def from_fixture(cls, base_dir, fixture):
+        host = cls(base_dir, count=0, anomalies=False, persist=False, _raw_init=True)
+        anqi_dir = host.wwwroot / "anqicms"
+        (anqi_dir / "template/default").mkdir(parents=True)
+        (anqi_dir / "public").mkdir(parents=True)
+        (anqi_dir / "locales").mkdir(parents=True)
+        anqi = fixture["anqicms"]
+        (anqi_dir / "config.json").write_text(json.dumps(anqi["config_json"]), "utf-8")
 
-    def db_file(self, db_name):
-        return self.dbs_dir / (db_name.lower() + ".json")
+        root_map = {"/www/wwwroot/anqicms": str(anqi_dir)}
+        for dom, tpl in (("alpha.example.cn", "corp"), ("beta.example.cn", "default")):
+            sdir = host.wwwroot / dom
+            (sdir / "template" / tpl).mkdir(parents=True)
+            (sdir / "template" / tpl / "index.html").write_text("<html></html>", "utf-8")
+            (sdir / "public").mkdir(parents=True)
+            root_map["/www/wwwroot/" + dom] = str(sdir)
 
-    def write_subsite_db(self, db_name, base_url, site_name, template="default", empty=False):
-        payload = (
-            {"tables": [], "admins": 0, "settings": {}}
-            if empty
-            else {
-                "tables": ["admins", "settings", "archives"],
-                "admins": 1,
-                "settings": {
-                    "system": {"base_url": base_url, "site_name": site_name, "template_name": template},
-                    "index": {"seo_title": site_name},
-                },
+        for sname, pjson in fixture["proxy_project_json"].items():
+            pdir = host.proxy_meta / sname
+            pdir.mkdir(parents=True)
+            (pdir / (sname + ".json")).write_text(json.dumps(pjson), "utf-8")
+
+        tables = json.loads(json.dumps(fixture["tables"]))
+        for s in tables["sites"]:
+            if s["project_type"] == "Go":
+                pc = json.loads(s["project_config"])
+                pc["project_path"] = str(anqi_dir)
+                pc["project_exe"] = str(anqi_dir / "anqicms")
+                s["path"] = str(anqi_dir)
+                s["project_config"] = json.dumps(pc)
+            else:
+                s["path"] = root_map.get(s["path"], s["path"])
+
+        websites = []
+        passwords = {anqi["config_json"]["mysql"]["database"]: anqi["config_json"]["mysql"]["password"]}
+        for w in anqi["websites"]:
+            row = dict(w)
+            row["root_path"] = root_map.get(row["root_path"], row["root_path"])
+            if row.get("mysql"):
+                cfg = json.loads(row["mysql"])
+                passwords[cfg["database"]] = cfg["password"]
+            websites.append(row)
+
+        subsites = {}
+        for db_name, sub in anqi["subsites"].items():
+            subsites[db_name] = {
+                "password": passwords.get(db_name, ""),
+                "tables": list(sub.get("tables") or []),
+                "admins": int(sub.get("admin_count", sub.get("admins", 0))),
+                "settings": dict(sub.get("settings") or {}),
             }
-        )
-        self.db_file(db_name).write_text(json.dumps(payload, ensure_ascii=False, indent=2), "utf-8")
 
-    def _read_subsite_db(self, db_name):
-        p = self.db_file(db_name)
-        if not p.is_file():
-            return None
-        return json.loads(p.read_text("utf-8"))
+        main_db = anqi["config_json"]["mysql"]["database"]
+        port = int(anqi["config_json"]["server"]["port"])
+        host.startup_status = int(fixture["meta"]["capabilities"].get("startup_endpoint_status", 404))
+        host.data = {
+            "seq": 1000,
+            "sites": tables["sites"],
+            "domains": tables["domain"],
+            "databases": tables["databases"],
+            "instances": {main_db: {"port": port, "go_name": "anqicms_go", "websites": websites}},
+            "subsites": subsites,
+        }
+        host.service = host._build_service(machine_id="fixture-node")
+        return host
+
+    @property
+    def websites(self):
+        return next(iter(self.data["instances"].values()))["websites"]
+
+    def _save(self):
+        if self.persist:
+            self.meta_file.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), "utf-8")
+
+    def seed_operator_import(self, dir_name, db_name, base_url, site_name, tpl="default"):
+        sdir = self.wwwroot / dir_name
+        (sdir / "template" / tpl).mkdir(parents=True, exist_ok=True)
+        (sdir / "template" / tpl / "index.html").write_text("<html>" + site_name + "</html>", "utf-8")
+        (sdir / "public/static").mkdir(parents=True, exist_ok=True)
+        (sdir / "public/static/app.css").write_text("body{}", "utf-8")
+        pw = self.data["subsites"].get(db_name, {}).get("password", "")
+        self.data["subsites"][db_name] = {
+            "password": pw,
+            "tables": ["admins", "settings", "archives"],
+            "admins": 1,
+            "settings": {
+                "system": {"base_url": base_url, "site_name": site_name, "template_name": tpl},
+                "index": {"seo_title": site_name},
+            },
+        }
+        self._save()
 
     def _seed(self, count, instances, anomalies):
         for n in range(instances):
@@ -93,14 +175,18 @@ class LabHost(object):
                 "id": go_id, "name": main_db, "username": main_db, "password": "pw_" + main_db,
                 "accept": "127.0.0.1", "ps": "main", "type": "MySQL",
             })
-            primary_domain = "primary-" + str(n) + ".example.cn"
-            self.write_subsite_db(main_db, "https://" + primary_domain, "Primary-" + str(n))
+            self.data["subsites"][main_db] = {
+                "password": "pw_" + main_db,
+                "tables": ["admins", "settings", "websites"],
+                "admins": 1,
+                "settings": {"system": {"base_url": "https://primary-" + str(n) + ".example.cn", "site_name": "Primary-" + str(n), "template_name": "default"}},
+            }
             websites = [
                 {"id": 1, "name": "Default", "root_path": str(anqi_dir), "mysql": "", "status": 1, "parent_id": 0},
             ]
             for j in range(1, count + 1):
                 raw_dom = NAMES[j - 1] if (n == 0 and j <= len(NAMES)) else ("site" + str(n * 100 + j) + ".example.com")
-                entry = normalize(raw_dom)
+                entry = reconcile.normalize(raw_dom)
                 sdir = self.wwwroot / entry["dir"]
                 (sdir / "template/default").mkdir(parents=True, exist_ok=True)
                 (sdir / "template/default/index.html").write_text("<main>" + entry["domain"] + "</main>", "utf-8")
@@ -114,7 +200,12 @@ class LabHost(object):
                     "id": db_id, "name": entry["db"], "username": entry["db"], "password": pw,
                     "accept": "127.0.0.1", "ps": entry["remark"], "type": "MySQL",
                 })
-                self.write_subsite_db(entry["db"], entry["scheme"] + "://" + entry["domain"], "Site-" + entry["domain"])
+                self.data["subsites"][entry["db"]] = {
+                    "password": pw,
+                    "tables": ["admins", "settings", "archives"],
+                    "admins": 1,
+                    "settings": {"system": {"base_url": entry["scheme"] + "://" + entry["domain"], "site_name": "Site-" + entry["domain"], "template_name": "default"}},
+                }
                 websites.append({
                     "id": j + 1,
                     "name": entry["domain"],
@@ -135,6 +226,7 @@ class LabHost(object):
         sname = dlist[0]
         sdir = self.wwwroot / sname
         (sdir / "proxy_cache_dir").mkdir(parents=True, exist_ok=True)
+        (sdir / "index.html").write_text("baota default", "utf-8")
         self.data["sites"].append({
             "id": pid, "name": sname, "path": str(sdir), "status": "1",
             "ps": remark, "project_type": "proxy", "project_config": "{}",
@@ -146,54 +238,20 @@ class LabHost(object):
         (pdir / (sname + ".json")).write_text(json.dumps({
             "site_name": sname,
             "domain_list": dlist,
-            "ssl_info": {"ssl_status": True},
             "proxy_info": [{"proxy_path": "/", "proxy_pass": proxy_pass, "proxy_host": proxy_host, "proxy_status": True}],
         }), "utf-8")
         return pid
 
-    def _refresh_all_go(self):
-        for main_db, info in self.data["instances"].items():
-            routes = {}
-            for row in info["websites"]:
-                if int(row.get("status", 0)) != 1:
-                    continue
-                db_name = main_db if int(row["id"]) == 1 else json.loads(row["mysql"])["database"]
-                sub = self._read_subsite_db(db_name)
-                if sub and "settings" in (sub.get("tables") or ()):
-                    sys_s = (sub.get("settings") or {}).get("system") or {}
-                    burl = str(sys_s.get("base_url") or "")
-                    host = burl.split("://", 1)[-1].split("/", 1)[0].lower()
-                    if host:
-                        routes[host] = str(sys_s.get("site_name") or host)
-            self.live_ports[int(info["port"])] = routes
-
     def _fetch(self, port, host, path="/", tls=False):
-        h = host.lower()
         if path == "/__startup":
+            if self.fault == "startup_failed":
+                return 200, {}, b'{"phase":"failed"}'
+            if self.startup_status == 404:
+                return 404, {}, b"404 page not found"
             return 200, {}, b'{"phase":"ready"}'
-        if int(port) in self.live_ports:
-            routes = self.live_ports[int(port)]
-            default_marker = next(iter(routes.values()), "Primary")
-            marker = routes.get(h, default_marker)
-            return 200, {}, ("<html>" + marker + "</html>").encode("utf-8")
-        for s in self.data["sites"]:
-            if s["project_type"] != "proxy":
-                continue
-            s_doms = [d["name"].lower() for d in self.data["domains"] if d["pid"] == s["id"]]
-            if h in s_doms:
-                if str(s["status"]) != "1":
-                    return 200, {}, b"<html>bt-stop.html</html>"
-                meta = json.loads((self.proxy_meta / s["name"] / (s["name"] + ".json")).read_text("utf-8"))
-                pinfo = meta["proxy_info"][0]
-                u_port = int(pinfo["proxy_pass"].rsplit(":", 1)[1])
-                ph = pinfo["proxy_host"].lower()
-                eff = h if ph.startswith("$") else ph
-                routes = self.live_ports.get(u_port, {})
-                default_marker = next(iter(routes.values()), "Primary")
-                return 200, {}, ("<html>" + routes.get(eff, default_marker) + "</html>").encode("utf-8")
-        return 404, {}, b"not found"
+        return 200, {}, b"ok"
 
-    def _build_service(self):
+    def _build_service(self, machine_id="local-simulator"):
         lab = self
 
         class _Pub(object):
@@ -201,7 +259,7 @@ class LabHost(object):
                 return baota_acl._AttrDict(d)
 
             def M(self, table):
-                src = {"sites": lab.data["sites"], "domain": lab.data["domains"], "databases": lab.data["databases"], "backup": []}[table]
+                src = {"sites": lab.data["sites"], "domain": lab.data["domains"], "databases": lab.data["databases"]}.get(table, [])
                 items = [dict(r) for r in src]
 
                 class _Q(object):
@@ -228,21 +286,29 @@ class LabHost(object):
             def AddDatabase(self, get):
                 lab.data["seq"] += 1
                 name = get["name"].strip().lower()
+                pw = get["password"]
                 lab.data["databases"].append({
                     "id": lab.data["seq"], "name": name, "username": get.db_user,
-                    "password": get["password"], "accept": "127.0.0.1", "ps": get.ps, "type": "MySQL",
+                    "password": pw, "accept": "127.0.0.1", "ps": get.ps, "type": "MySQL",
                 })
-                lab.write_subsite_db(name, "", "", empty=True)
+                lab.data["subsites"][name] = {"password": pw, "tables": [], "admins": 0, "settings": {}}
                 lab._save()
+                if lab.fault == "crash_after_db":
+                    lab.fault = None
+                    raise OSError("lost_db_ack")
                 return {"status": True}
 
-        class _Proxy(object):
+        class _ProxyBase(object):
             def create(self, get):
                 dlist = [x.strip() for x in get.domains.splitlines() if x.strip()]
                 lab._add_proxy_record(dlist, get.proxy_pass, get.proxy_host, get.remark)
                 lab._save()
+                if lab.fault == "crash_after_proxy":
+                    lab.fault = None
+                    raise OSError("crash_after_proxy")
                 return {"status": True}
 
+        class _Proxy13(_ProxyBase):
             def set_site_stop(self, get):
                 st = str(get.get("status/d", 0))
                 for s in lab.data["sites"]:
@@ -251,20 +317,41 @@ class LabHost(object):
                 lab._save()
                 return {"status": True}
 
+        class _PanelSite10(object):
+            def SiteStop(self, get):
+                for s in lab.data["sites"]:
+                    if str(s["id"]) == str(get.id):
+                        s["status"] = "0"
+                lab._save()
+                return {"status": True}
+
+            def SiteStart(self, get):
+                for s in lab.data["sites"]:
+                    if str(s["id"]) == str(get.id):
+                        s["status"] = "1"
+                lab._save()
+                return {"status": True}
+
         class _Go(object):
             def stop_project(self, get):
                 return {"status": True}
 
             def start_project(self, get):
-                lab._refresh_all_go()
+                lab.restarts += 1
+                if lab.fault == "fail_restart":
+                    lab.fault = "startup_failed"
                 return {"status": True}
 
         class _MySQL(object):
             def connect(self, **kw):
                 db_name = kw["database"]
                 is_main = db_name in lab.data["instances"]
-                if not is_main and lab._read_subsite_db(db_name) is None:
-                    raise Exception(1049, "Unknown database")
+                if not is_main:
+                    sub = lab.data["subsites"].get(db_name)
+                    if sub is None:
+                        raise Exception(1049, "Unknown database")
+                    if sub.get("password") and kw.get("password") != sub["password"]:
+                        raise Exception(1045, "Access denied")
 
                 class _Cur(object):
                     def __init__(self):
@@ -275,7 +362,8 @@ class LabHost(object):
                     def execute(self, sql, params=()):
                         up = sql.strip().upper()
                         if not is_main:
-                            sub = lab._read_subsite_db(db_name)
+                            assert up.startswith(("SELECT ", "SHOW ")), "Subsite DB write forbidden: " + sql
+                            sub = lab.data["subsites"][db_name]
                             if up == "SHOW TABLES":
                                 self.description = [("Tables",)]
                                 self._rows = [(t,) for t in (sub.get("tables") or ())]
@@ -286,6 +374,7 @@ class LabHost(object):
                                 self.description = [("key",), ("value",)]
                                 self._rows = [(k, json.dumps(v)) for k, v in (sub.get("settings") or {}).items()]
                             return
+
                         inst_rec = lab.data["instances"][db_name]
                         if up.startswith("SHOW COLUMNS FROM WEBSITES"):
                             self.description = [("Field",)]
@@ -334,16 +423,17 @@ class LabHost(object):
             public_mod=_Pub(),
             pymysql_mod=_MySQL(),
             database_cls=_Db,
-            proxy_cls=_Proxy,
+            proxy_cls=_ProxyBase if self.use_bt10_stop else _Proxy13,
             go_cls=_Go,
+            site_cls=_PanelSite10 if self.use_bt10_stop else None,
         )
         return baota_acl.PanelService(
             self.store,
             runtime=rt,
             wwwroot_dir=str(self.wwwroot),
             allowed_roots=(str(self.wwwroot),),
-            backup_roots=(),
             proxy_meta_dir=str(self.proxy_meta),
             fetch=self._fetch,
-            machine_id="local-simulator",
+            machine_id=machine_id,
+            poll_interval=0.05,
         )

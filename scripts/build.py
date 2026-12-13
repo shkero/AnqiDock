@@ -17,13 +17,12 @@ MANIFEST = (
     "index.html",
     "anqidock_main.py",
     "install.sh",
-    "lifecycle.py",
     "__init__.py",
     "static/app.css",
     "static/app.js",
     *(
         "dockcore/" + name + ".py"
-        for name in "__init__ baota_acl domains guard probe reconcile rpc state".split()
+        for name in "__init__ baota_acl reconcile state".split()
     ),
 )
 

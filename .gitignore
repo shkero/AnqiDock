@@ -4,7 +4,6 @@ __pycache__/
 *.db*
 *.part
 .venv/
-node_modules/
 .dist/
 dist/*
 !dist/anqidock.zip

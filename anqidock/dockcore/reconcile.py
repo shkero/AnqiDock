@@ -1,26 +1,230 @@
-"""Pure Functional Core for AnQiCMS 4-way site reconciliation and planning.
+"""Zero-I/O Functional Core: guards, domain derivation, and 4-way site reconciliation.
 
 Contains zero I/O (no filesystem, database, network, or Baota panel calls).
-All inputs and outputs are plain Python dicts/lists/primitives.
 Compatible with Python 3.7 through Python 3.13+.
 """
 
 import os
+import re
 from urllib.parse import urlsplit
-
-from .guard import Denied, digest, require
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 _PASSTHROUGH_HEADERS = frozenset({"$host", "$http_host", "$server_name"})
+_RESERVED_DBS = frozenset({"root", "mysql", "sys", "information_schema", "performance_schema"})
+_MULTI_PART_SUFFIXES = frozenset({
+    "com.cn", "net.cn", "org.cn", "gov.cn", "ac.cn", "edu.cn", "mil.cn",
+    "ah.cn", "bj.cn", "cq.cn", "fj.cn", "gd.cn", "gs.cn", "gx.cn", "gz.cn",
+    "ha.cn", "hb.cn", "he.cn", "hi.cn", "hk.cn", "hl.cn", "hn.cn", "jl.cn",
+    "js.cn", "jx.cn", "ln.cn", "mo.cn", "nm.cn", "nx.cn", "qh.cn", "sc.cn",
+    "sd.cn", "sh.cn", "sn.cn", "sx.cn", "tj.cn", "tw.cn", "xj.cn", "xz.cn",
+    "yn.cn", "zj.cn",
+    "co.uk", "org.uk", "me.uk", "ac.uk", "gov.uk", "net.uk",
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp", "ed.jp", "gr.jp", "lg.jp",
+    "com.hk", "org.hk", "net.hk", "edu.hk", "gov.hk", "idv.hk",
+    "com.tw", "org.tw", "net.tw", "edu.tw", "gov.tw", "idv.tw",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au",
+    "com.sg", "edu.sg", "gov.sg", "net.sg", "org.sg",
+    "com.my", "net.my", "org.my", "co.kr", "or.kr", "ne.kr",
+    "co.nz", "net.nz", "org.nz", "com.br", "net.br", "org.br",
+    "co.in", "net.in", "org.in", "co.za", "com.mx", "com.tr", "com.ru",
+    "github.io", "gitlab.io", "pages.dev", "vercel.app", "netlify.app",
+})
+_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_TLD_RE = re.compile(r"^(?:[a-z]{2,24}|xn--[a-z0-9-]{2,59})$")
+
+
+class Denied(ValueError):
+    pass
+
+
+def require(ok, message):
+    if not ok:
+        raise Denied(message)
+
+
+def identifier(value):
+    require(
+        isinstance(value, str)
+        and bool(re.fullmatch(r"[a-z0-9_]{1,32}", value))
+        and value not in _RESERVED_DBS,
+        "库名须为 1–32 位小写字母、数字或下划线，且不能使用保留名称",
+    )
+    return value
+
+
+def folder(value):
+    require(
+        isinstance(value, str)
+        and bool(re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,164}", value))
+        and ".." not in value
+        and not value.endswith("."),
+        "目录必须是 /www/wwwroot 下独立的单层目录",
+    )
+    return value
+
+
+def number(value, low, high):
+    require(type(value) is int and low <= value <= high, "数值超出允许范围")
+    return value
+
+
+def ascii_host(value):
+    require(isinstance(value, str) and 1 <= len(value.strip()) <= 253, "域名长度无效")
+    raw = value.strip()
+    require(
+        not raw.endswith("..")
+        and ".." not in raw
+        and not re.search(r"[/\\:@\s\x00-\x20*?]", raw),
+        "域名格式无效",
+    )
+    if raw.endswith("."):
+        raw = raw[:-1]
+    require(bool(raw), "域名长度无效")
+    try:
+        host = raw.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        raise Denied("域名编码无效") from None
+    parts = host.split(".")
+    require(
+        len(parts) >= 2
+        and len(host) <= 253
+        and all(_LABEL_RE.match(p) for p in parts)
+        and bool(_TLD_RE.match(parts[-1])),
+        "请输入完整有效的域名",
+    )
+    return host
+
+
+def registered(host):
+    parts = host.split(".")
+    tail2 = ".".join(parts[-2:])
+    if tail2 in _MULTI_PART_SUFFIXES:
+        require(len(parts) >= 3, "请使用可注册的完整域名")
+        return ".".join(parts[-3:])
+    require(len(parts) >= 2, "请使用可注册的完整域名")
+    return tail2
+
+
+def normalize(item):
+    if isinstance(item, str):
+        item = {"url": item}
+    require(
+        type(item) is dict and set(item) <= {"url", "db", "dir", "scheme", "hosts"},
+        "建站字段不完整或包含多余设置",
+    )
+    value = item.get("url")
+    require(
+        isinstance(value, str)
+        and 0 < len(value.strip()) <= 2048
+        and not re.search(r"[\\\x00-\x20]", value.strip()),
+        "网址格式无效",
+    )
+    value = value.strip()
+    try:
+        url = urlsplit(value if "://" in value else "https://" + value)
+        port = url.port
+    except ValueError:
+        raise Denied("网址格式无效") from None
+    scheme = item.get("scheme", url.scheme)
+    require(
+        url.scheme in ("http", "https")
+        and scheme in ("http", "https")
+        and not port
+        and ":" not in url.netloc
+        and url.username is None
+        and url.hostname,
+        "只接受 HTTP(S) 域名，不含账号或端口",
+    )
+    host = ascii_host(url.hostname)
+    base = registered(host)
+    is_apex = host in (base, "www." + base)
+    name = base if is_apex else host
+    domain = ascii_host("www." + base if is_apex else host)
+    hosts = item.get("hosts", [base, domain] if is_apex else [domain])
+    require(isinstance(hosts, list) and 1 <= len(hosts) <= 32, "绑定域名数量无效")
+    hosts = [ascii_host(h) for h in hosts]
+    require(
+        domain in hosts and len(set(hosts)) == len(hosts) and all(registered(h) == base for h in hosts),
+        "请保留规范域名，且绑定不重复的同根域名",
+    )
+    db = identifier(item.get("db", re.sub("[^a-z0-9]", "_", name)[:32]))
+    directory = folder(item.get("dir", name))
+    return dict(
+        domain=domain,
+        remark=name,
+        scheme=scheme,
+        hosts=hosts,
+        proxy_host=domain,
+        db=db,
+        account=db,
+        root="/www/wwwroot/" + directory,
+        dir=directory,
+    )
+
+
+def conflicts(rows, inventory):
+    """Mark both rows of an intra-batch collision, including account truncation."""
+    errors = [set() for _ in rows]
+    seen = {}
+    for i, row in enumerate(rows):
+        for kind, values, reason in (
+            ("hosts", row["hosts"], "域名已绑定"),
+            ("db", [row["db"]], "库名冲突"),
+            ("accounts", [row["db"]], "账号冲突"),
+            ("roots", [row["root"]], "目录冲突"),
+        ):
+            for value in values:
+                key = kind, value.casefold()
+                if key[1] in inventory.get(kind, set()):
+                    errors[i].add(reason)
+                if key in seen:
+                    errors[i].add(reason)
+                    errors[seen[key]].add(reason)
+                seen[key] = i
+    return [sorted(e) for e in errors]
+
+
+def preview(items, inventory):
+    require(type(items) is list and 1 <= len(items) <= 100, "每批请输入 1 至 100 个站点")
+    rows, mapped = [], []
+    for item in items:
+        supplied = {"url": item} if isinstance(item, str) else item
+        require(
+            type(supplied) is dict and set(supplied) <= {"url", "db", "dir", "scheme", "hosts"},
+            "建站字段无效",
+        )
+        try:
+            row = normalize(supplied.get("url"))
+        except Denied as error:
+            rows.append(dict(errors=[str(error)], fields={"url": str(error)}))
+            continue
+        fields = {}
+        for key in ("scheme", "hosts", "db", "dir"):
+            if key not in supplied:
+                continue
+            try:
+                value = normalize({"url": supplied["url"], key: supplied[key]})
+                row[key] = value[key]
+                row["root"] = "/www/wwwroot/" + row["dir"]
+                row["account"] = row["db"]
+            except Denied as error:
+                fields[key] = str(error)
+        row["fields"] = fields
+        mapped.append(row)
+        rows.append(row)
+    labels = {"域名已绑定": "hosts", "库名冲突": "db", "账号冲突": "db", "目录冲突": "dir"}
+    for row, errs in zip(mapped, conflicts(mapped, inventory)):
+        row["errors"] = list(row["fields"].values()) + errs
+        for err in errs:
+            row["fields"].setdefault(labels[err], err)
+    return rows
 
 
 def canon_host(value):
     if not isinstance(value, str):
         return ""
     raw = value.strip().lower()
-    if not raw:
-        return ""
-    if raw in _PASSTHROUGH_HEADERS:
+    if not raw or raw in _PASSTHROUGH_HEADERS:
         return raw
     if raw.startswith("[") and "]" in raw:
         raw = raw[1:raw.index("]")]
@@ -54,14 +258,14 @@ def norm_path_key(value):
 
 def parse_base_url(raw_url):
     """Validate an AnQiCMS `base_url` without auto-fixing drift."""
+    empty = {"ok": False, "scheme": "", "host": "", "subpath": False}
     if not isinstance(raw_url, str) or not raw_url.strip():
-        return {"ok": False, "scheme": "", "host": "", "subpath": False}
-    text = raw_url.strip()
+        return empty
     try:
-        parsed = urlsplit(text)
+        parsed = urlsplit(raw_url.strip())
         port = parsed.port
     except ValueError:
-        return {"ok": False, "scheme": "", "host": "", "subpath": False}
+        return empty
     scheme = (parsed.scheme or "").lower()
     if (
         scheme not in ("http", "https")
@@ -71,17 +275,14 @@ def parse_base_url(raw_url):
         or parsed.fragment
         or not parsed.hostname
     ):
-        return {"ok": False, "scheme": "", "host": "", "subpath": False}
+        return empty
     default_port = 443 if scheme == "https" else 80
-    if port is not None and port != default_port:
-        return {"ok": False, "scheme": scheme, "host": canon_host(parsed.hostname), "subpath": False}
-    path = parsed.path or "/"
     host = canon_host(parsed.hostname)
     if not host:
-        return {"ok": False, "scheme": "", "host": "", "subpath": False}
-    if path != "/":
-        return {"ok": True, "scheme": scheme, "host": host, "subpath": True}
-    return {"ok": True, "scheme": scheme, "host": host, "subpath": False}
+        return empty
+    if port is not None and port != default_port:
+        return {"ok": False, "scheme": scheme, "host": host, "subpath": False}
+    return {"ok": True, "scheme": scheme, "host": host, "subpath": (parsed.path or "/") != "/"}
 
 
 def proxy_rules_match(proxy, hosts, port, proxy_host):
@@ -103,63 +304,14 @@ def proxy_rules_match(proxy, hosts, port, proxy_host):
     )
 
 
-def evaluate_backup(proxy_id, panel_db_id, backup_state, backup_rows):
-    if backup_state != "ok":
-        return {
-            "status": "unknown",
-            "db_status": "unknown",
-            "site_status": "unknown",
-            "last_time": None,
-            "detail": "宝塔备份表无法读取",
-        }
-    rows = backup_rows or []
-
-    def classify(btype, pid):
-        if pid is None:
-            return "uncovered", None
-        matches = [r for r in rows if r.get("type") == btype and r.get("pid") == pid]
-        if not matches:
-            return "uncovered", None
-        latest = sorted(matches, key=lambda r: (str(r.get("addtime") or ""), int(r.get("id") or 0)))[-1]
-        size = int(latest.get("size") or 0)
-        file_ok = latest.get("file_ok", True)
-        if file_ok == "unknown":
-            return "unknown", latest.get("addtime")
-        if size <= 0 or file_ok is False:
-            return "failed", latest.get("addtime")
-        return "ok", latest.get("addtime")
-
-    db_st, db_time = classify(1, panel_db_id)
-    site_st, site_time = classify(0, proxy_id) if proxy_id is not None else ("uncovered", None)
-    last_time = db_time or site_time
-    if "unknown" in (db_st, site_st):
-        overall = "unknown"
-    elif "failed" in (db_st, site_st):
-        overall = "failed"
-    elif db_st == "ok":
-        overall = "ok"
-    else:
-        overall = "uncovered"
-    return {
-        "status": overall,
-        "db_status": db_st,
-        "site_status": site_st,
-        "last_time": last_time,
-        "detail": overall,
-    }
-
-
 def _redirects_cover_aliases(proxy, canonical_domain, covered_hosts):
-    """Check if Baota proxy redirect metadata 301/302-redirects remaining bound domains to canonical_domain."""
     redirects = proxy.get("redirects") or []
     if not redirects:
         return set()
     canon = canon_host(canonical_domain)
     redirected = set()
     for item in redirects:
-        if not isinstance(item, dict):
-            continue
-        if item.get("status", True) is False:
+        if not isinstance(item, dict) or item.get("status", True) is False:
             continue
         to_url = str(item.get("tourl") or "").strip()
         target_host = canon_host(urlsplit(to_url).hostname or "") if "://" in to_url else canon_host(to_url)
@@ -173,110 +325,53 @@ def _redirects_cover_aliases(proxy, canonical_domain, covered_hosts):
 
 def reconcile_proxy(site_id, domain, cms_hosts, instance_port, panel_go_site, panel_snap, passthrough_probe=None):
     """Pure reconciliation of Baota native reverse proxy state for one site."""
+    def result(state, proxy_id=None, proxy_domains=(), proxy_host="", upstream_port=None, issues=()):
+        return {
+            "state": state,
+            "proxy_id": proxy_id,
+            "proxy_domains": list(proxy_domains),
+            "proxy_host": proxy_host,
+            "upstream_port": upstream_port,
+            "issues": list(issues),
+        }
+
     canon_dom = canon_host(domain)
     if not canon_dom:
-        return {
-            "state": "unknown",
-            "proxy_id": None,
-            "proxy_domains": [],
-            "proxy_host": "",
-            "upstream_port": None,
-            "custom_rules": False,
-            "issues": ["未取得有效规范域名，无法核对反代归属"],
-        }
+        return result("unknown", issues=["未取得有效规范域名，无法核对反代归属"])
     if site_id == 1 and is_local_host(canon_dom):
-        return {
-            "state": "ok",
-            "proxy_id": None,
-            "proxy_domains": [],
-            "proxy_host": "",
-            "upstream_port": instance_port,
-            "custom_rules": False,
-            "issues": [],
-        }
+        return result("ok", upstream_port=instance_port)
     if panel_snap.get("sites_state") != "ok" or panel_snap.get("domains_state") != "ok":
-        return {
-            "state": "unknown",
-            "proxy_id": None,
-            "proxy_domains": [],
-            "proxy_host": "",
-            "upstream_port": None,
-            "custom_rules": False,
-            "issues": ["宝塔站点或域名表不可读，反代状态未知"],
-        }
+        return result("unknown", issues=["宝塔站点或域名表不可读，反代状态未知"])
 
-    cms_set = {canon_host(h) for h in (cms_hosts or [canon_dom]) if canon_host(h)}
-    cms_set.add(canon_dom)
-
-    matched = []
-    for p in panel_snap.get("proxies", []):
-        p_set = {canon_host(d) for d in (p.get("domains") or []) if canon_host(d)}
-        if cms_set & p_set:
-            matched.append(p)
-
-    other_conflicts = []
-    for other in list(panel_snap.get("other_sites") or []) + list(panel_snap.get("go_projects") or []):
-        if site_id == 1 and panel_go_site and other.get("id") == panel_go_site.get("id"):
-            continue
-        o_set = {canon_host(d) for d in (other.get("domains") or []) if canon_host(d)}
-        if cms_set & o_set:
-            other_conflicts.append(str(other.get("name") or other.get("id")))
+    cms_set = {canon_host(h) for h in (cms_hosts or [canon_dom]) if canon_host(h)} | {canon_dom}
+    matched = [
+        p for p in panel_snap.get("proxies", [])
+        if cms_set & {canon_host(d) for d in (p.get("domains") or []) if canon_host(d)}
+    ]
+    other_conflicts = [
+        str(other.get("name") or other.get("id"))
+        for other in list(panel_snap.get("other_sites") or []) + list(panel_snap.get("go_projects") or [])
+        if not (site_id == 1 and panel_go_site and other.get("id") == panel_go_site.get("id"))
+        and (cms_set & {canon_host(d) for d in (other.get("domains") or []) if canon_host(d)})
+    ]
 
     if len(matched) > 1:
         ids_txt = ", ".join("#" + str(p["id"]) for p in matched)
-        return {
-            "state": "bad",
-            "proxy_id": None,
-            "proxy_domains": [],
-            "proxy_host": "",
-            "upstream_port": None,
-            "custom_rules": False,
-            "issues": ["命中多个宝塔反代项目 (" + ids_txt + ")"],
-        }
+        return result("bad", issues=["命中多个宝塔反代项目 (" + ids_txt + ")"])
 
     if not matched:
         if site_id == 1 and panel_go_site:
             go_set = {canon_host(d) for d in (panel_go_site.get("domains") or []) if canon_host(d)}
             if not go_set or (cms_set & go_set):
                 if other_conflicts:
-                    return {
-                        "state": "bad",
-                        "proxy_id": None,
-                        "proxy_domains": sorted(go_set),
-                        "proxy_host": "",
-                        "upstream_port": instance_port,
-                        "custom_rules": False,
-                        "issues": ["域名与其他宝塔站点冲突：" + "、".join(other_conflicts)],
-                    }
+                    return result("bad", proxy_domains=sorted(go_set), upstream_port=instance_port,
+                                  issues=["域名与其他宝塔站点冲突：" + "、".join(other_conflicts)])
                 if not panel_go_site.get("enabled", True):
-                    return {
-                        "state": "bad",
-                        "proxy_id": None,
-                        "proxy_domains": sorted(go_set),
-                        "proxy_host": "",
-                        "upstream_port": instance_port,
-                        "custom_rules": False,
-                        "issues": ["默认主站关联的 Go 项目处于停用状态"],
-                    }
-                return {
-                    "state": "ok",
-                    "proxy_id": None,
-                    "proxy_domains": sorted(go_set),
-                    "proxy_host": "",
-                    "upstream_port": instance_port,
-                    "custom_rules": False,
-                    "issues": [],
-                }
+                    return result("bad", proxy_domains=sorted(go_set), upstream_port=instance_port,
+                                  issues=["默认主站关联的 Go 项目处于停用状态"])
+                return result("ok", proxy_domains=sorted(go_set), upstream_port=instance_port)
         msg = "域名已被非反代站点占用：" + "、".join(other_conflicts) if other_conflicts else "缺少宝塔原生反代"
-        return {
-            "state": "bad",
-            "proxy_id": None,
-            "proxy_domains": [],
-            "proxy_host": "",
-            "upstream_port": None,
-            "custom_rules": False,
-            "issues": [msg],
-        }
+        return result("bad", issues=[msg])
 
     proxy = matched[0]
     p_domains = [canon_host(d) for d in (proxy.get("domains") or []) if canon_host(d)]
@@ -291,15 +386,7 @@ def reconcile_proxy(site_id, domain, cms_hosts, instance_port, panel_go_site, pa
         state = "bad"
         issues.append("反代已停用")
     if proxy.get("meta_state") == "unknown":
-        return {
-            "state": "unknown",
-            "proxy_id": proxy["id"],
-            "proxy_domains": p_domains,
-            "proxy_host": "",
-            "upstream_port": None,
-            "custom_rules": bool(proxy.get("custom_rules")),
-            "issues": ["反代元数据无法读取，状态未知"],
-        }
+        return result("unknown", proxy_id=proxy["id"], proxy_domains=p_domains, issues=["反代元数据无法读取，状态未知"])
 
     missing_bindings = sorted(cms_set - p_set)
     if missing_bindings:
@@ -310,15 +397,7 @@ def reconcile_proxy(site_id, domain, cms_hosts, instance_port, panel_go_site, pa
     root_rules = [r for r in rules if r.get("location") in ("", "/")]
     rule = root_rules[0] if root_rules else (rules[0] if rules else None)
     if not isinstance(rule, dict):
-        return {
-            "state": "bad",
-            "proxy_id": proxy["id"],
-            "proxy_domains": p_domains,
-            "proxy_host": "",
-            "upstream_port": None,
-            "custom_rules": bool(proxy.get("custom_rules")),
-            "issues": issues + ["反代缺少根路径转发规则"],
-        }
+        return result("bad", proxy_id=proxy["id"], proxy_domains=p_domains, issues=issues + ["反代缺少根路径转发规则"])
 
     u_host = rule.get("upstream_host") or ""
     u_port = rule.get("upstream_port")
@@ -330,9 +409,7 @@ def reconcile_proxy(site_id, domain, cms_hosts, instance_port, panel_go_site, pa
         issues.append("反代上游端口不符")
     elif p_host_canon in _PASSTHROUGH_HEADERS or not p_host_canon:
         uncovered = p_set - cms_set - _redirects_cover_aliases(proxy, canon_dom, cms_set)
-        if not uncovered:
-            pass
-        elif passthrough_probe == "ok":
+        if not uncovered or passthrough_probe == "ok":
             pass
         elif passthrough_probe == "bad":
             state = "bad"
@@ -344,15 +421,7 @@ def reconcile_proxy(site_id, domain, cms_hosts, instance_port, panel_go_site, pa
         state = "bad"
         issues.append("Host 不符")
 
-    return {
-        "state": state,
-        "proxy_id": proxy["id"],
-        "proxy_domains": p_domains,
-        "proxy_host": p_host,
-        "upstream_port": u_port,
-        "custom_rules": bool(proxy.get("custom_rules")),
-        "issues": issues,
-    }
+    return result(state, proxy_id=proxy["id"], proxy_domains=p_domains, proxy_host=p_host, upstream_port=u_port, issues=issues)
 
 
 def _remark(domain, root, *sources):
@@ -391,9 +460,7 @@ def _index_panel_sites(panel_snap, exclude_go_id=None):
         + list(panel_snap.get("other_sites") or [])
         + list(panel_snap.get("go_projects") or [])
     )
-    paths = set()
-    hosts = set()
-    ids = set()
+    paths, hosts, ids = set(), set(), set()
     for bs in all_sites:
         bid = bs.get("id")
         if bid is not None:
@@ -418,6 +485,38 @@ def _index_panel_sites(panel_snap, exclude_go_id=None):
     return paths, hosts, ids
 
 
+def _site_row(base):
+    checks = base["checks"]
+    stage = base.get("stage")
+    return {
+        "id": base["id"],
+        "name": base.get("name", ""),
+        "domain": base["domain"],
+        "remark": base["remark"],
+        "host_only": bool(base.get("host_only")),
+        "db": base["db"],
+        "checks": checks,
+        "proxy_host": base.get("proxy_host", ""),
+        "proxy_id": base.get("proxy_id"),
+        "hosts": base["hosts"],
+        "template": base.get("template", ""),
+        "root": base["root"],
+        "issues": list(dict.fromkeys(base.get("issues") or [])),
+        "protected": bool(base.get("protected")),
+        "scheme": base.get("scheme", ""),
+        "shared_db_user": bool(base.get("shared_db_user")),
+        "stale": bool(base.get("stale")),
+        "upstream_port": base.get("upstream_port"),
+        "stage": stage,
+        "target_url": base.get("target_url", ""),
+        "actual_url": base.get("actual_url", ""),
+        "progress": base.get("progress", ""),
+        "todo": stage in ("waiting", "ready", "mismatch", "failed", "incomplete"),
+        "bad": "bad" in checks,
+        "unknown": "unknown" in checks,
+    }
+
+
 def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info):
     """Pure state derivation for a deferred-registration prepared subsite."""
     sid = int(pending["id"])
@@ -426,34 +525,27 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
     hosts = list(pending.get("hosts") or [domain])
     db_name = pending["db"]
     root_path = pending["root"]
-    target_url = scheme + "://" + domain
-
     site = {
         "id": sid,
+        "name": "",
         "domain": domain,
         "remark": _remark(domain, root_path, pending.get("remark")),
-        "hosts": hosts,
-        "root": root_path,
-        "scheme": scheme,
-        "parent": 0,
+        "host_only": False,
         "db": db_name,
-        "db_user": db_name,
-        "template": "",
-        "proxy_id": pending.get("proxy_id"),
-        "proxy_host": domain,
-        "upstream_port": inst_port,
-        "target_url": target_url,
-        "actual_url": "",
         "checks": ["ok", "ok", "ok", "ok"],
+        "proxy_host": domain,
+        "proxy_id": pending.get("proxy_id"),
+        "hosts": hosts,
+        "template": "",
+        "root": root_path,
         "issues": [],
         "protected": True,
-        "protect_reasons": [],
-        "backup": {"status": "uncovered", "db_status": "uncovered", "site_status": "uncovered", "last_time": None, "detail": "待启用分站"},
-        "db_registered": "ok",
-        "stale": False,
+        "scheme": scheme,
         "shared_db_user": False,
-        "external_storage": False,
-        "custom_proxy_rules": False,
+        "stale": False,
+        "upstream_port": inst_port,
+        "target_url": scheme + "://" + domain,
+        "actual_url": "",
     }
 
     def finish(stage, progress, idx=None, check_state="bad"):
@@ -462,7 +554,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
             site["issues"].append(progress)
         site["stage"] = stage
         site["progress"] = progress
-        return site
+        return _site_row(site)
 
     if panel_snap.get("sites_state") != "ok" or panel_snap.get("domains_state") != "ok":
         return finish("incomplete", "宝塔站点或域名表不可读，预留资源状态未知。", 2, "unknown")
@@ -476,22 +568,21 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
     if len(db_rows) == 0:
         bt_paths, bt_hosts, bt_ids = _index_panel_sites(panel_snap)
         root_key = norm_path_key(root_path)
-        cand_hosts = {canon_host(h) for h in hosts if canon_host(h)} | _candidate_hosts(domain, os.path.basename((root_path or "").rstrip("/\\")))
-        site_gone = (
+        cand_hosts = {canon_host(h) for h in hosts if canon_host(h)} | _candidate_hosts(
+            domain, os.path.basename((root_path or "").rstrip("/\\"))
+        )
+        if (
             (not pending.get("proxy_id") or pending.get("proxy_id") not in bt_ids)
             and not (root_key and root_key in bt_paths)
             and not (cand_hosts & bt_hosts)
-        )
-        if site_gone:
-            site["db_registered"] = "bad"
+        ):
             site["proxy_id"] = None
             site["stale"] = True
-            site["checks"] = ["bad", "bad", "bad", "ok" if (dir_info.get("state") == "ok" and dir_info.get("exists") and not dir_info.get("invalid")) else "bad"]
+            dir_ok = dir_info.get("state") == "ok" and dir_info.get("exists") and not dir_info.get("invalid")
+            site["checks"] = ["bad", "bad", "bad", "ok" if dir_ok else "bad"]
             return finish("incomplete", "宝塔中的对应网站与数据库均已删除，可移除此条待办记录。", 1, "bad")
     if len(db_rows) != 1 or str(db_rows[0].get("username") or "").strip().lower() != db_name.lower():
-        site["db_registered"] = "bad"
         return finish("incomplete", "宝塔数据库登记或同名账号缺失，请核对资源。", 1, "bad")
-
     if pending.get("db_id") not in (None, db_rows[0].get("id")):
         return finish("incomplete", "预留数据库编号已变化，请核对资源。", 1, "bad")
 
@@ -518,13 +609,11 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         return finish("incomplete", dir_info.get("error") or "网站目录路径或软链异常。", 3, "bad")
 
     has_base_dirs = bool(dir_info.get("has_template_dir") and dir_info.get("has_public_dir"))
-
     db_state = sub_db_info.get("state", "unknown")
     if db_state == "unknown":
         return finish("incomplete", sub_db_info.get("error") or "无法读取数据库，请检查连接和权限。", 1, "unknown")
     if db_state == "bad":
         return finish("incomplete", sub_db_info.get("error") or "分站数据库异常，请核对资源。", 1, "bad")
-
     if sub_db_info.get("empty"):
         msg = "已检测到网站文件，数据库还没有业务表。" if has_base_dirs else "文件和 SQL 待导入。"
         return finish("waiting", msg)
@@ -542,16 +631,12 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         return finish("mismatch", "库内地址含无效字段或子路径，请在外部核对。")
     if parsed["scheme"] != scheme or parsed["host"] != canon_host(domain):
         return finish("mismatch", "地址不一致，已暂停启用。请在外部核对后重新检查。")
-
     if not has_base_dirs:
         return finish("waiting", "已检测到业务表，请检查 template/ 和 public/ 的解压层级。")
-    templates_on_disk = set(dir_info.get("templates_with_index") or ())
-    if tpl not in templates_on_disk:
+    if tpl not in set(dir_info.get("templates_with_index") or ()):
         return finish("waiting", "未找到启用模板 template/" + tpl + " 的首页文件，请检查解压层级。")
-
     if pending.get("failed"):
         return finish("failed", "验站未通过，已回退主库登记。请核对入口和站点内容。")
-
     return finish("ready", "文件、业务表和地址已核对。")
 
 
@@ -564,22 +649,15 @@ def reconcile_instance(
     pending_items=(),
     passthrough_probes=None,
 ):
-    """Pure 4-way reconciliation for one AnQiCMS instance and its sites."""
+    """Pure 4-way reconciliation producing UI-ready instance & site dicts."""
     port = int(inst_meta["port"])
     panel_go = inst_meta.get("panel_go")
     probes = passthrough_probes or {}
     evidence = list(inst_meta.get("evidence") or [])
 
     if main_db.get("state") != "ok":
-        db_status = main_db.get("state") or "unknown"
         if main_db.get("error"):
             evidence.append(main_db["error"])
-        if any(
-            r.get("upstream_port") == port
-            for p in (panel_snap.get("proxies") or [])
-            for r in (p.get("rules") or [])
-        ):
-            evidence.append("主库未完成核对，指向端口 :" + str(port) + " 的反代不判定为孤儿反代")
         return {
             "instance": {
                 "id": inst_meta["id"],
@@ -588,9 +666,9 @@ def reconcile_instance(
                 "running": bool(inst_meta.get("running")),
                 "path": inst_meta.get("path", ""),
                 "main_db": inst_meta.get("main_db", ""),
-                "panel_site_id": panel_go.get("id") if isinstance(panel_go, dict) else None,
-                "db_status": db_status,
-                "startup_phase": inst_meta.get("startup_phase"),
+                "db_status": main_db.get("state") or "unknown",
+                "default_domain": "",
+                "host_only": True,
                 "sites": [],
             },
             "evidence": evidence,
@@ -607,13 +685,10 @@ def reconcile_instance(
     )
     bt_paths, bt_hosts, _ = (
         _index_panel_sites(panel_snap, exclude_go_id=panel_go_id)
-        if panel_tables_ok
-        else (set(), set(), set())
+        if panel_tables_ok else (set(), set(), set())
     )
 
-    db_counts = {}
-    user_counts = {}
-    root_counts = {}
+    db_counts, user_counts, root_counts = {}, {}, {}
     for r in rows:
         dk = (r.get("db") or "").strip().lower()
         uk = (r.get("db_user") or "").strip().lower()
@@ -633,15 +708,10 @@ def reconcile_instance(
                 panel_dbs_by_name.setdefault(dn, []).append(d)
 
     sites = []
-    claimed_proxy_ids = set()
-    unknown_db_sids = set()
-
     for r in sorted(rows, key=lambda item: int(item["id"])):
         sid = int(r["id"])
         checks = ["ok", "ok", "ok", "ok"]
         issues = []
-        protect_reasons = []
-
         db_name = str(r.get("db") or "").strip()
         db_user = str(r.get("db_user") or "").strip()
         root_path = str(r.get("root") or "").strip()
@@ -650,7 +720,6 @@ def reconcile_instance(
         shared_root = bool(root_path and root_counts.get(norm_path_key(root_path), 0) > 1)
         shared_user = bool(db_user and user_counts.get(db_user.lower(), 0) > 1)
 
-        # 0. Registration (`websites`)
         if int(r.get("status", 1)) != 1:
             checks[0] = "bad"
             issues.append("主库登记未启用 (status!=1)")
@@ -663,70 +732,44 @@ def reconcile_instance(
         if shared_db:
             checks[0] = "bad"
             issues.append("多个站点共用同一数据库 " + db_name)
-            protect_reasons.append("与其他站点共用数据库")
         if shared_root:
             checks[0] = "bad"
             issues.append("多个站点共用同一目录")
-            protect_reasons.append("与其他站点共用目录")
-        if parent_id != 0:
-            protect_reasons.append("存在父子或多语言关联站点")
-            if parent_id == sid or parent_id not in valid_ids:
-                checks[0] = "bad"
-                issues.append("parent_id 关联站点不存在或循环")
+        if parent_id != 0 and (parent_id == sid or parent_id not in valid_ids):
+            checks[0] = "bad"
+            issues.append("parent_id 关联站点不存在或循环")
 
-        # 1. Subsite database & Baota `databases` registration
         sub = subsite_dbs.get(sid) or {"state": "unknown", "error": "未读取子库状态"}
-        domain = ""
-        scheme = ""
-        template = ""
-        cms_hosts = []
-        external_storage = False
-        panel_db_id = None
-
-        matches = []
+        domain, scheme, template, cms_hosts, subpath = "", "", "", [], False
         if panel_snap.get("databases_state") != "ok":
-            db_registered = "unknown"
+            db_registered, matches = "unknown", []
         else:
             matches = panel_dbs_by_name.get(db_name.lower(), []) if db_name else []
             db_registered = "ok" if len(matches) == 1 else "bad"
-            if len(matches) == 1:
-                panel_db_id = matches[0].get("id")
 
         host_only = sid == 1 and not str(sub.get("base_url") or "").strip()
         if host_only:
-            # The websites query already proved main DB connectivity.
             issues = []
             checks = ["ok", main_db["state"], "ok", "ok"]
         elif sub.get("state") == "unknown":
             checks[1] = "unknown"
-            unknown_db_sids.add(sid)
             issues.append(sub.get("error") or "子库无法连接或无读取权限")
         elif sub.get("state") == "bad" or sub.get("empty") or sub.get("missing_core") or sub.get("missing_system"):
             checks[1] = "bad"
             issues.append(sub.get("error") or "子库缺少核心 settings 配置")
         else:
             template = str(sub.get("template") or "default").strip() or "default"
-            external_storage = bool(sub.get("external_storage"))
-            if external_storage:
-                protect_reasons.append("使用外置对象存储")
-            if sub.get("multi_lang_open"):
-                protect_reasons.append("启用多语言站点关联")
-            raw_base = str(sub.get("base_url") or "").strip()
-            parsed_base = parse_base_url(raw_base)
+            parsed_base = parse_base_url(str(sub.get("base_url") or "").strip())
             if not parsed_base["ok"]:
                 checks[1] = "bad"
                 issues.append("子库 settings.system.base_url 无效")
             else:
-                domain = parsed_base["host"]
-                scheme = parsed_base["scheme"]
-                if parsed_base["subpath"]:
-                    protect_reasons.append("使用子目录路径路由")
+                domain, scheme, subpath = parsed_base["host"], parsed_base["scheme"], parsed_base["subpath"]
                 cms_hosts.append(domain)
             for extra_url in sub.get("extra_urls") or ():
                 ep = parse_base_url(extra_url)
                 if ep["ok"] and ep["host"] and ep["host"] not in cms_hosts:
                     cms_hosts.append(ep["host"])
-
             if shared_db:
                 checks[1] = "bad"
             elif db_registered == "unknown":
@@ -736,7 +779,6 @@ def reconcile_instance(
                 checks[1] = "bad"
                 issues.append("数据库未在宝塔面板登记")
 
-        # 2. Reverse proxy
         p_res = reconcile_proxy(
             site_id=sid,
             domain="127.0.0.1" if host_only else domain,
@@ -749,15 +791,8 @@ def reconcile_instance(
         checks[2] = p_res["state"]
         issues.extend(p_res["issues"])
         proxy_id = p_res["proxy_id"]
-        if proxy_id is not None:
-            claimed_proxy_ids.add(proxy_id)
+        hosts = list(cms_hosts) + [pd for pd in p_res["proxy_domains"] if pd not in cms_hosts]
 
-        hosts = list(cms_hosts)
-        for pd in p_res["proxy_domains"]:
-            if pd not in hosts:
-                hosts.append(pd)
-
-        # 3. Physical directory
         d_info = dir_infos.get(sid) or {"state": "unknown", "error": "目录未检查"}
         if d_info.get("state") == "unknown":
             checks[3] = "unknown"
@@ -775,32 +810,16 @@ def reconcile_instance(
                 checks[3] = "bad"
                 issues.append("缺少子库启用的模板目录 template/" + template)
 
-        backup = evaluate_backup(
-            proxy_id=proxy_id,
-            panel_db_id=panel_db_id,
-            backup_state=panel_snap.get("backups_state", "unknown"),
-            backup_rows=panel_snap.get("backups"),
-        )
-
-        if sid == 1:
-            protect_reasons.insert(0, "默认主站受保护")
-        if "unknown" in checks:
-            protect_reasons.append("存在未确认状态，禁止自动变更")
-        if p_res["custom_rules"]:
-            protect_reasons.append("存在自定义反代规则")
-
         protected = bool(
             sid == 1
             or "unknown" in checks
             or parent_id != 0
             or shared_db
             or shared_root
-            or external_storage
-            or p_res["custom_rules"]
+            or subpath
             or d_info.get("invalid")
         )
 
-        # Simple rule: in main-DB `websites` (`sid > 1`), absent from BOTH Baota websites and Baota databases
         is_main_db = bool(r.get("use_default")) or (bool(db_name) and db_name.lower() == main_db_name)
         in_baota_db = is_main_db or len(matches) > 0
         site_hosts = {canon_host(h) for h in cms_hosts if canon_host(h)} | _candidate_hosts(
@@ -814,65 +833,45 @@ def reconcile_instance(
         )
         stale = bool(panel_tables_ok and sid > 1 and not host_only and not in_baota_db and not in_baota_sites)
         if stale:
-            unknown_db_sids.discard(sid)
             dir_ok = d_info.get("state") == "ok" and d_info.get("exists") and not d_info.get("invalid")
             checks = ["bad", "bad", "bad", "ok" if dir_ok else "bad"]
             issues = ["宝塔面板中已无对应网站与数据库，主库仍保留残留记录"]
             if d_info.get("exists"):
                 issues.append("磁盘目录仍在，移除记录不会删除现有文件")
-            protect_reasons = []
             protected = False
 
-        proxy_ps = next((p.get("ps") for p in panel_snap.get("proxies", [])
-                         if proxy_id is not None and p.get("id") == proxy_id), "")
+        proxy_ps = next(
+            (p.get("ps") for p in panel_snap.get("proxies", []) if proxy_id is not None and p.get("id") == proxy_id),
+            "",
+        )
         db_ps = matches[0].get("ps") if len(matches) == 1 else ""
-        sites.append({
+        sites.append(_site_row({
             "id": sid,
             "name": str(r.get("name") or "").strip(),
+            "domain": domain,
             "remark": _remark(domain, root_path, proxy_ps, db_ps),
             "host_only": host_only,
-            "domain": domain,
             "db": db_name,
-            "db_user": db_user,
-            "root": root_path,
+            "checks": checks,
+            "proxy_host": p_res["proxy_host"],
+            "proxy_id": proxy_id,
             "hosts": hosts,
             "template": template,
-            "checks": checks,
-            "issues": list(dict.fromkeys(issues)),
+            "root": root_path,
+            "issues": issues,
             "protected": protected,
-            "protect_reasons": list(dict.fromkeys(protect_reasons)),
-            "proxy_id": proxy_id,
-            "proxy_host": p_res["proxy_host"],
-            "upstream_port": p_res["upstream_port"],
-            "parent": parent_id,
             "scheme": scheme,
-            "backup": backup,
-            "db_registered": db_registered,
-            "stale": stale,
-            "use_default_db_auth": bool(r.get("use_default")),
             "shared_db_user": shared_user,
-            "shared_db": shared_db,
-            "shared_root": shared_root,
-            "external_storage": external_storage,
-            "custom_proxy_rules": p_res["custom_rules"],
-        })
+            "stale": stale,
+            "upstream_port": p_res["upstream_port"],
+        }))
 
-    # Append deferred-registration pending sites for this instance
     for item, p_dir, p_db in pending_items:
-        p_site = reconcile_pending_site(item, port, panel_snap, p_dir, p_db)
-        if p_site.get("proxy_id") is not None:
-            claimed_proxy_ids.add(p_site["proxy_id"])
-        sites.append(p_site)
+        sites.append(reconcile_pending_site(item, port, panel_snap, p_dir, p_db))
 
-    # Guard unclaimed proxies pointing to this port when any non-stale subsite DB is `unknown`
-    unclaimed_on_port = [
-        p for p in (panel_snap.get("proxies") or [])
-        if p.get("id") not in claimed_proxy_ids
-        and any(r.get("upstream_port") == port and is_local_host(r.get("upstream_host") or "") for r in (p.get("rules") or []))
-    ]
-    if unclaimed_on_port and unknown_db_sids:
-        evidence.append("因存在未完成核对的子库，指向 :" + str(port) + " 的未匹配反代严禁判定为孤儿反代")
-
+    sites.sort(key=lambda s: (s["id"] == 1, not s["bad"], not s["stale"], not s["unknown"], not s["todo"], s["id"]))
+    primary = next((s for s in sites if s["id"] == 1), {})
+    default_domain = primary.get("domain") or ""
     return {
         "instance": {
             "id": inst_meta["id"],
@@ -881,9 +880,9 @@ def reconcile_instance(
             "running": bool(inst_meta.get("running")),
             "path": inst_meta.get("path", ""),
             "main_db": inst_meta.get("main_db", ""),
-            "panel_site_id": panel_go.get("id") if isinstance(panel_go, dict) else None,
             "db_status": "ok",
-            "startup_phase": inst_meta.get("startup_phase"),
+            "default_domain": default_domain,
+            "host_only": bool(primary.get("host_only", not default_domain)),
             "sites": sites,
         },
         "evidence": evidence,
@@ -907,90 +906,4 @@ def repair_plan(site, port):
         "proxy_host": site["domain"],
         "upstream": "127.0.0.1:" + str(port),
         "errors": [],
-    }
-
-
-def impact_summary(sites):
-    active = {
-        str(s["id"]): {k: s.get(k) for k in ("id", "domain", "hosts", "db", "root", "scheme")}
-        for s in sites
-        if not s.get("stage") and s.get("checks", ["bad"])[0] == "ok"
-    }
-    return len(active), digest(active)
-
-
-def plan_digest(kind, uid, port, rows, site=None, neighbors=0, impact=""):
-    return digest({
-        "kind": kind,
-        "uid": uid,
-        "port": int(port),
-        "rows": rows,
-        "site": site,
-        "neighbors": int(neighbors),
-        "impact": str(impact),
-    })
-
-
-def catalog(discovery, now):
-    """Project reconciled instance/site records into operator UI state."""
-    instances = []
-    for raw in discovery.get("instances") or []:
-        inst = {k: raw[k] for k in ("id", "name", "port", "running")}
-        primary = next((s for s in raw.get("sites") or [] if s["id"] == 1), {})
-        inst.update(path=raw.get("path", ""), main_db=raw.get("main_db", ""),
-                    default_domain=primary.get("domain") or "",
-                    host_only=bool(primary.get("host_only", not primary.get("domain"))))
-        inst["db_status"] = raw.get("db_status", "ok")
-        sites = []
-        for record in raw.get("sites") or []:
-            row = {
-                k: record.get(k)
-                for k in (
-                    "id",
-                    "name",
-                    "domain",
-                    "remark",
-                    "host_only",
-                    "db",
-                    "checks",
-                    "proxy_host",
-                    "proxy_id",
-                    "hosts",
-                    "template",
-                    "root",
-                    "parent",
-                    "issues",
-                    "protected",
-                    "scheme",
-                    "backup",
-                    "custom_proxy_rules",
-                    "shared_db_user",
-                    "db_registered",
-                    "stale",
-                    "protect_reasons",
-                    "external_storage",
-                    "upstream_port",
-                    "stage",
-                    "target_url",
-                    "actual_url",
-                    "progress",
-                )
-            }
-            row["stale"] = bool(row.get("stale"))
-            row["todo"] = row["stage"] in ("waiting", "ready", "mismatch", "failed", "incomplete")
-            row["bad"] = "bad" in (row["checks"] or ())
-            row["unknown"] = "unknown" in (row["checks"] or ())
-            row["protected"] = bool(row["protected"] or row["unknown"] or row["todo"])
-            row["protect_reasons"] = list(dict.fromkeys(row["protect_reasons"] or []))
-            row["signature"] = digest(row)
-            sites.append(row)
-        inst["sites"] = sorted(
-            sites,
-            key=lambda s: (s["id"] == 1, not s["bad"], not s["stale"], not s["unknown"], not s["todo"], s["id"]),
-        )
-        instances.append(inst)
-    return {
-        "instances": instances,
-        "evidence": list(discovery.get("evidence") or []),
-        "inspected": int(now),
     }

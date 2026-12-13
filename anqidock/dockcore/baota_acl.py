@@ -6,6 +6,7 @@ detection, level-triggered idempotent convergence, and deferred `websites` write
 """
 
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -17,8 +18,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from . import domains, probe, reconcile
-from .guard import Denied, digest, folder, identifier, number, require
+from . import reconcile
+from .reconcile import Denied, folder, identifier, number, require
 
 try:
     import grp
@@ -31,7 +32,6 @@ DEFAULT_PANEL_DIR = "/www/server/panel"
 DEFAULT_WWWROOT = "/www/wwwroot"
 DEFAULT_PROXY_META_DIR = "/www/server/proxy_project/sites"
 DEFAULT_ALLOWED_ROOTS = ("/www/wwwroot", "/www/server/go_project", "/www/dk_project")
-DEFAULT_BACKUP_ROOTS = ("/www/backup",)
 DEFAULT_ANQI_PORT = 8001
 DEFAULT_MYSQL_PORT = 3306
 DEFAULT_DB_TIMEOUT = 3
@@ -39,7 +39,6 @@ DEFAULT_DB_TIMEOUT = 3
 _BOILERPLATE_STUBS = frozenset({"index.html", "404.html", "502.html", ".htaccess"})
 _BENIGN_NEW_ENTRIES = frozenset({".user.ini", "proxy_cache_dir", ".well-known"})
 _ALNUM = string.ascii_letters + string.digits
-_MYSQL_MISSING_ERRNOS = frozenset({1049, 1146})
 _MYSQL_AUTH_ERRNOS = frozenset({1044, 1045, 1142, 1143, 1227, 1698})
 
 
@@ -84,11 +83,8 @@ def bt_args(public_mod, data):
 
 
 def _clean_panel_msg(raw):
-    text = re.sub(r"<[^>]+>", " ", str(raw or "")).strip()
-    text = re.sub(r"\s+", " ", text)
-    if len(text) > 160:
-        text = text[:160] + "..."
-    return text or "面板未返回成功回执"
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(raw or ""))).strip()
+    return (text[:160] + "..." if len(text) > 160 else text) or "面板未返回成功回执"
 
 
 def bt_ok(res, label):
@@ -167,17 +163,10 @@ def _parse_upstream_url(raw_url):
 
 
 def _extract_proxy_meta(meta):
-    """Extract normalized rules, SSL, redirects, and custom-rule flags from Baota proxy JSON."""
+    """Extract normalized rules and redirects from Baota proxy JSON."""
     if not isinstance(meta, dict):
-        return {"rules": [], "ssl_enabled": False, "redirects": [], "custom_rules": False}
-    ssl_info = meta.get("ssl_info")
-    ssl_enabled = bool(isinstance(ssl_info, dict) and ssl_info.get("ssl_status"))
+        return {"rules": [], "redirects": []}
     redirects = list(meta.get("redirect") or []) if isinstance(meta.get("redirect"), list) else []
-    top_sub = meta.get("sub_filter")
-    custom = bool(
-        (isinstance(top_sub, dict) and top_sub.get("sub_filter_str"))
-        or str(meta.get("server_block") or "").strip()
-    )
     raw_list = None
     for key in ("proxy_info", "proxys", "proxy_list"):
         if isinstance(meta.get(key), list) and meta.get(key):
@@ -191,18 +180,11 @@ def _extract_proxy_meta(meta):
             if item.get("proxy_status", True) is False or item.get("status", 1) in (0, "0", False):
                 continue
             u_host, u_port = _parse_upstream_url(item.get("proxy_pass") or item.get("proxysite"))
-            loc = str(item.get("proxy_path") or item.get("proxydir") or "/").strip() or "/"
-            p_host = str(item.get("proxy_host") or item.get("todomain") or "").strip()
-            item_sub = item.get("sub_filter")
-            if (isinstance(item_sub, dict) and item_sub.get("sub_filter_str")) or str(item.get("custom_conf") or "").strip():
-                custom = True
-            if loc not in ("", "/"):
-                custom = True
             rules.append({
-                "location": loc,
+                "location": str(item.get("proxy_path") or item.get("proxydir") or "/").strip() or "/",
                 "upstream_host": u_host,
                 "upstream_port": u_port,
-                "proxy_host": p_host,
+                "proxy_host": str(item.get("proxy_host") or item.get("todomain") or "").strip(),
             })
     elif meta.get("proxy_pass"):
         u_host, u_port = _parse_upstream_url(meta.get("proxy_pass"))
@@ -212,15 +194,11 @@ def _extract_proxy_meta(meta):
             "upstream_port": u_port,
             "proxy_host": str(meta.get("proxy_host") or "").strip(),
         })
-    if len(rules) > 1:
-        custom = True
-    return {"rules": rules, "ssl_enabled": ssl_enabled, "redirects": redirects, "custom_rules": custom}
+    return {"rules": rules, "redirects": redirects}
 
 
 def _classify_mysql_err(exc, db_name):
-    errno = None
-    if getattr(exc, "args", None) and isinstance(exc.args[0], int):
-        errno = exc.args[0]
+    errno = exc.args[0] if getattr(exc, "args", None) and isinstance(exc.args[0], int) else None
     if errno == 1049:
         return "bad", "数据库 " + str(db_name) + " 不存在 (MySQL 1049)"
     if errno == 1146:
@@ -242,6 +220,36 @@ def _rows_as_dicts(cursor, fetched, fallback_cols):
         elif isinstance(item, (list, tuple)):
             out.append({cols[i]: item[i] for i in range(min(len(cols), len(item)))})
     return out
+
+
+def probe_startup(port, fetch=None, timeout=1.5):
+    """Check whether local AnQiCMS HTTP port is listening and ready (v3.6.6 404 or v3.8.6+ JSON)."""
+    try:
+        if fetch is not None:
+            status, _, body = fetch(int(port), "127.0.0.1", "/__startup", False)
+        else:
+            conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout)
+            try:
+                conn.request("GET", "/__startup", headers={"Host": "127.0.0.1", "Connection": "close"})
+                resp = conn.getresponse()
+                status = int(resp.status)
+                body = resp.read(65536)
+            finally:
+                conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        return False, None
+
+    if status in (502, 504):
+        return False, None
+    if status == 200 and body:
+        try:
+            payload = json.loads(body.decode("utf-8", errors="replace"))
+            if isinstance(payload, dict) and isinstance(payload.get("phase"), str):
+                phase = payload["phase"].strip().lower()
+                return phase != "failed", phase
+        except ValueError:
+            pass
+    return True, "ready"
 
 
 class BaotaRuntime(object):
@@ -276,18 +284,17 @@ class BaotaRuntime(object):
             return
         self._loaded = True
         if self._explicit:
-            missing = []
-            for name, obj in (
-                ("public", self._public),
-                ("pymysql", self._pymysql),
-                ("database", self._database_cls),
-                ("proxy", self._proxy_cls),
-                ("goModel", self._go_cls),
-            ):
-                if obj is None:
-                    missing.append(name)
+            missing = [
+                name for name, obj in (
+                    ("public", self._public),
+                    ("pymysql", self._pymysql),
+                    ("database", self._database_cls),
+                    ("proxy", self._proxy_cls),
+                    ("goModel", self._go_cls),
+                )
+                if obj is None
+            ]
             if self._proxy_cls is not None and not hasattr(self._proxy_cls, "set_site_stop"):
-                # Check instance too in case a test double defines it dynamically
                 try:
                     has_native_stop = hasattr(self._proxy_cls(), "set_site_stop")
                 except Exception:
@@ -417,11 +424,10 @@ class BaotaRuntime(object):
             return None
         return None
 
-    def read_panel_snapshot(self, proxy_meta_dir=DEFAULT_PROXY_META_DIR, backup_roots=DEFAULT_BACKUP_ROOTS):
+    def read_panel_snapshot(self, proxy_meta_dir=DEFAULT_PROXY_META_DIR):
         s_state, sites = self.query_table("sites", "id,name,path,status,ps,project_type,project_config")
         d_state, dom_rows = self.query_table("domain", "id,pid,name,port")
         db_state, db_rows = self.query_table("databases", "id,name,username,accept,ps,type")
-        bk_state, bk_rows = self.query_table("backup", "id,type,name,pid,filename,size,addtime")
 
         doms_by_pid = {}
         if d_state == "ok":
@@ -434,9 +440,7 @@ class BaotaRuntime(object):
                 if name and name not in doms_by_pid.setdefault(pid, []):
                     doms_by_pid[pid].append(name)
 
-        go_projects = []
-        proxies = []
-        other_sites = []
+        go_projects, proxies, other_sites = [], [], []
         if s_state == "ok":
             for s in sites:
                 try:
@@ -464,8 +468,6 @@ class BaotaRuntime(object):
                         eh = reconcile.canon_host(str(extra or ""))
                         if eh and eh not in s_doms:
                             s_doms.append(eh)
-                    proj_path = str(pc.get("project_path") or s.get("path") or "").strip()
-                    proj_exe = str(pc.get("project_exe") or "").strip()
                     try:
                         g_port = int(pc.get("port")) if pc.get("port") else None
                     except (TypeError, ValueError):
@@ -474,8 +476,8 @@ class BaotaRuntime(object):
                         "id": sid,
                         "name": str(pc.get("project_name") or name),
                         "panel_name": name,
-                        "path": proj_path,
-                        "exe": proj_exe,
+                        "path": str(pc.get("project_path") or s.get("path") or "").strip(),
+                        "exe": str(pc.get("project_exe") or "").strip(),
                         "port": g_port,
                         "enabled": enabled,
                         "domains": s_doms,
@@ -490,8 +492,6 @@ class BaotaRuntime(object):
                                 meta_state = "unknown"
                             elif os.path.isfile(meta_file):
                                 meta_obj = json.loads(Path(meta_file).read_text("utf-8"))
-                        except PermissionError:
-                            meta_state = "unknown"
                         except (OSError, ValueError):
                             meta_state = "unknown"
                     for extra in (meta_obj.get("domain_list") if isinstance(meta_obj, dict) else None) or []:
@@ -508,9 +508,7 @@ class BaotaRuntime(object):
                         "domains": s_doms,
                         "meta_state": meta_state,
                         "rules": parsed_meta["rules"],
-                        "ssl_enabled": parsed_meta["ssl_enabled"],
                         "redirects": parsed_meta["redirects"],
-                        "custom_rules": parsed_meta["custom_rules"],
                     })
                 else:
                     if not s_doms and name and "." in name:
@@ -526,48 +524,14 @@ class BaotaRuntime(object):
                         "domains": s_doms,
                     })
 
-        checked_backups = []
-        if bk_state == "ok":
-            roots_real = [os.path.realpath(r) for r in (backup_roots or ()) if r and os.path.isdir(r)]
-            for b in bk_rows:
-                item = dict(b)
-                try:
-                    item["type"] = int(b.get("type", -1))
-                    item["pid"] = int(b.get("pid", -1))
-                    item["size"] = int(b.get("size") or 0)
-                except (TypeError, ValueError):
-                    continue
-                fname = str(b.get("filename") or "").strip()
-                if fname and roots_real:
-                    try:
-                        st = os.lstat(fname)
-                        f_real = os.path.realpath(fname)
-                        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-                            item["file_ok"] = False
-                        elif not any(_within_root(f_real, rr, allow_equal=False) for rr in roots_real):
-                            item["file_ok"] = False
-                        elif st.st_size <= 0:
-                            item["file_ok"] = False
-                        else:
-                            item["file_ok"] = True
-                    except FileNotFoundError:
-                        item["file_ok"] = False
-                    except PermissionError:
-                        item["file_ok"] = "unknown"
-                    except OSError:
-                        item["file_ok"] = "unknown"
-                checked_backups.append(item)
-
         return {
             "sites_state": s_state,
             "domains_state": d_state,
             "databases_state": db_state,
-            "backups_state": bk_state,
             "go_projects": go_projects,
             "proxies": proxies,
             "other_sites": other_sites,
             "databases": db_rows if db_state == "ok" else [],
-            "backups": checked_backups,
         }
 
     def add_database(self, db_name, password, comment):
@@ -619,12 +583,11 @@ class BaotaRuntime(object):
         proxy_obj = self._proxy_cls()
         try:
             if hasattr(proxy_obj, "set_site_stop"):
-                payload = {
+                res = proxy_obj.set_site_stop(bt_args(self._public, {
                     "site_id": str(proxy_id),
                     "site_name": str(site_name),
                     "status": "1" if enabled else "0",
-                }
-                res = proxy_obj.set_site_stop(bt_args(self._public, payload))
+                }))
             else:
                 require(self._site_cls is not None, "宝塔站点启停模块 panelSite 不可用")
                 site_obj = self._site_cls()
@@ -667,13 +630,10 @@ class PanelService(object):
         runtime=None,
         wwwroot_dir=DEFAULT_WWWROOT,
         allowed_roots=None,
-        backup_roots=DEFAULT_BACKUP_ROOTS,
         proxy_meta_dir=DEFAULT_PROXY_META_DIR,
         fetch=None,
         probe_runtime=None,
         machine_id=None,
-        nginx_http_port=80,
-        nginx_https_port=443,
         restart_timeout=20.0,
         poll_interval=0.2,
     ):
@@ -681,16 +641,12 @@ class PanelService(object):
         self.runtime = runtime if runtime is not None else BaotaRuntime()
         self.wwwroot_dir = _strip_trail(wwwroot_dir)
         self.allowed_roots = tuple(allowed_roots) if allowed_roots is not None else None
-        self.backup_roots = tuple(backup_roots) if backup_roots is not None else ()
         self.proxy_meta_dir = proxy_meta_dir
         self.fetch = fetch
         self.probe_runtime = probe_runtime
         self.machine_seed = machine_id if (isinstance(machine_id, str) and machine_id.strip()) else _machine_seed()
-        self.nginx_http_port = int(nginx_http_port)
-        self.nginx_https_port = int(nginx_https_port)
         self.restart_timeout = float(restart_timeout)
         self.poll_interval = float(poll_interval)
-        self._plans = {}
 
     @property
     def writable(self):
@@ -704,11 +660,10 @@ class PanelService(object):
                 raw.append(str(Path(str(g["path"])).parent))
         roots = []
         for item in raw:
-            if not item:
-                continue
-            real = os.path.realpath(item)
-            if real not in roots:
-                roots.append(real)
+            if item:
+                real = os.path.realpath(item)
+                if real not in roots:
+                    roots.append(real)
         return tuple(roots)
 
     def _physical_root(self, dir_name):
@@ -747,8 +702,7 @@ class PanelService(object):
             tpl_p = p_obj / "template"
             has_pub = pub_p.is_dir() and not pub_p.is_symlink()
             has_tpl = tpl_p.is_dir() and not tpl_p.is_symlink()
-            templates_read = []
-            templates_with_index = []
+            templates_read, templates_with_index = [], []
             if has_tpl:
                 for entry in os.scandir(str(tpl_p)):
                     if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
@@ -823,15 +777,12 @@ class PanelService(object):
             est, reason = _classify_mysql_err(exc, mysql_cfg.get("database"))
             return {"state": est, "rows": [], "error": reason}
         finally:
-            if cur is not None:
-                try:
-                    cur.close()
-                except Exception:
-                    pass
-            try:
-                conn.close()
-            except Exception:
-                pass
+            for obj in (cur, conn):
+                if obj is not None:
+                    try:
+                        obj.close()
+                    except Exception:
+                        pass
 
         parsed = []
         for row in raw_rows:
@@ -854,11 +805,9 @@ class PanelService(object):
                         sm = loaded if isinstance(loaded, dict) else {}
                         mysql_valid = isinstance(loaded, dict)
                     except ValueError:
-                        sm = {}
-                        mysql_valid = False
+                        sm, mysql_valid = {}, False
                 else:
-                    sm = {}
-                    mysql_valid = False
+                    sm, mysql_valid = {}, False
                 if sm.get("use_default"):
                     sm["user"] = mysql_cfg.get("user", "")
                     sm["password"] = mysql_cfg.get("password", "")
@@ -903,23 +852,18 @@ class PanelService(object):
             adm = cur.fetchone()
             admin_count = int((next(iter(adm.values())) if isinstance(adm, dict) else adm[0]) or 0) if adm else 0
 
-            cur.execute(
-                "SELECT `key`, `value` FROM `settings` WHERE `key` IN ('system', 'index', 'storage', 'multi_lang')"
-            )
+            cur.execute("SELECT `key`, `value` FROM `settings` WHERE `key` = 'system'")
             srows = _rows_as_dicts(cur, cur.fetchall(), ("key", "value"))
         except Exception as exc:
             est, reason = _classify_mysql_err(exc, db_name)
             return {"state": est, "error": reason}
         finally:
-            if cur is not None:
-                try:
-                    cur.close()
-                except Exception:
-                    pass
-            try:
-                conn.close()
-            except Exception:
-                pass
+            for obj in (cur, conn):
+                if obj is not None:
+                    try:
+                        obj.close()
+                    except Exception:
+                        pass
 
         kv = {str(r["key"]): ("" if r.get("value") is None else str(r["value"])) for r in srows if isinstance(r.get("key"), str)}
         raw_sys = (kv.get("system") or "").strip()
@@ -932,51 +876,18 @@ class PanelService(object):
         except ValueError:
             return {"state": "bad", "error": "settings.system JSON 损坏"}
 
-        idx_cfg = {}
-        if (kv.get("index") or "").strip():
-            try:
-                loaded_idx = json.loads(kv["index"])
-                if isinstance(loaded_idx, dict):
-                    idx_cfg = loaded_idx
-            except ValueError:
-                pass
-
-        external_storage = False
-        if (kv.get("storage") or "").strip():
-            try:
-                st_cfg = json.loads(kv["storage"])
-                if isinstance(st_cfg, dict):
-                    stype = str(st_cfg.get("storage_type") or "local").strip().lower()
-                    external_storage = stype not in ("", "local", "0", "default")
-            except ValueError:
-                pass
-
-        multi_lang_open = False
-        if (kv.get("multi_lang") or "").strip():
-            try:
-                ml_cfg = json.loads(kv["multi_lang"])
-                if isinstance(ml_cfg, dict):
-                    multi_lang_open = bool(ml_cfg.get("open"))
-            except ValueError:
-                pass
-
         extra_urls = [
             str(sys_cfg.get(k) or "").strip()
             for k in ("front_url", "mobile_url", "admin_url")
             if str(sys_cfg.get(k) or "").strip()
         ]
-        tpl = str(sys_cfg.get("template_name") or "").strip() or "default"
         return {
             "state": "ok",
             "empty": False,
             "admin_count": admin_count,
             "base_url": str(sys_cfg.get("base_url") or "").strip(),
             "extra_urls": extra_urls,
-            "site_name": str(sys_cfg.get("site_name") or "").strip(),
-            "seo_title": str(idx_cfg.get("seo_title") or "").strip(),
-            "template": tpl,
-            "external_storage": external_storage,
-            "multi_lang_open": multi_lang_open,
+            "template": str(sys_cfg.get("template_name") or "").strip() or "default",
         }
 
     def _read_instance_dir(self, candidate_path, panel_go, allowed_roots_real):
@@ -1012,7 +923,6 @@ class PanelService(object):
         if not isinstance(cfg, dict) or not isinstance(cfg.get("mysql"), dict):
             return None, "实例 config.json 缺少 mysql 配置"
 
-        # Ownership check: either registered in Baota Go Projects or contains AnQiCMS layout
         if panel_go is None:
             has_layout = (
                 os.path.isdir(os.path.join(proj_dir, "template"))
@@ -1051,12 +961,10 @@ class PanelService(object):
         if self.probe_runtime is not None:
             res = self.probe_runtime(port, panel_go.get("exe") if panel_go else None)
             return bool(res[0]), res[1]
-        return probe.probe_startup(port, fetch=self.fetch)
+        return probe_startup(port, fetch=self.fetch)
 
     def _collect_candidates(self, path, port, snap, roots_real):
-        candidates = []
-        evidence = []
-        seen = set()
+        candidates, evidence, seen = [], [], set()
 
         def add_candidate(cpath, go_item, explicit=False):
             meta, err = self._read_instance_dir(cpath, go_item, roots_real)
@@ -1104,21 +1012,16 @@ class PanelService(object):
         if port is not None:
             if not isinstance(port, int) or isinstance(port, bool) or not (1 <= port <= 65535):
                 return {"instances": [], "evidence": ["监听端口无效"]}
-        snap = self.runtime.read_panel_snapshot(
-            proxy_meta_dir=self.proxy_meta_dir,
-            backup_roots=self.backup_roots,
-        )
+        snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
         roots_real = self._allowed_roots_real(snap)
         candidates, evidence = self._collect_candidates(path, port, snap, roots_real)
 
         instances = []
         for meta in candidates:
-            running, phase = self._probe_runtime_state(meta["port"], meta["panel_go"])
+            running, _ = self._probe_runtime_state(meta["port"], meta["panel_go"])
             meta["running"] = running
-            meta["startup_phase"] = phase
             main_db = self._query_main_websites(meta["mysql"])
-            sub_dbs = {}
-            dir_infos = {}
+            sub_dbs, dir_infos = {}, {}
             if main_db["state"] == "ok":
                 for row in main_db["rows"]:
                     sid = row["id"]
@@ -1163,19 +1066,13 @@ class PanelService(object):
         return {"instances": instances, "evidence": evidence}
 
     def inventory(self, path=None, port=None, exclude_pending_uid=None, exclude_domains=()):
-        snap = self.runtime.read_panel_snapshot(
-            proxy_meta_dir=self.proxy_meta_dir,
-            backup_roots=self.backup_roots,
-        )
+        snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
         if self.writable:
             require(
                 snap["sites_state"] == "ok" and snap["domains_state"] == "ok" and snap["databases_state"] == "ok",
                 "宝塔站点或数据库列表不可读，已拒绝建站写入",
             )
-        hosts = set()
-        dbs = set()
-        accounts = set()
-        roots = set()
+        hosts, dbs, accounts, roots = set(), set(), set(), set()
 
         excluded_doms = {reconcile.canon_host(d) for d in exclude_domains if d}
         owned_pending = [
@@ -1241,8 +1138,6 @@ class PanelService(object):
                     hosts.add(reconcile.canon_host(s["domain"]))
                 if s.get("db"):
                     dbs.add(s["db"].casefold())
-                if s.get("db_user"):
-                    accounts.add(s["db_user"].casefold())
                 if s.get("root"):
                     rpath = _strip_trail(s["root"])
                     roots.add(rpath.casefold())
@@ -1266,64 +1161,41 @@ class PanelService(object):
 
         return {"hosts": hosts, "db": dbs, "accounts": accounts, "roots": roots}
 
-    def _remember_plan(self, plan):
-        if len(self._plans) >= 16:
-            del self._plans[next(iter(self._plans))]
-        self._plans[plan["id"]] = plan
-        return plan
+    def preview_plan(self, data):
+        if "site" in data:
+            disc = self.discover(data.get("path"), data.get("port"))
+            inst = next((x for x in disc["instances"] if x["id"] == data.get("uid")), None)
+            require(inst is not None, "请先核验本机实例")
+            if self.writable:
+                require(inst["running"], "实例没有运行")
+            site = next((s for s in inst["sites"] if s["id"] == data["site"]), None)
+            require(site is not None, "站点不存在")
+            res = {"rows": [reconcile.repair_plan(site, inst["port"])]}
+            if not self.writable:
+                res["notice"] = "仅预览 · 不修改反代"
+            return res
+
+        inv = self.inventory(data.get("path"), data.get("port"))
+        rows = reconcile.preview(data.get("items"), inv)
+        if self.writable:
+            disc = self.discover()
+            inst = next((x for x in disc["instances"] if x["id"] == data.get("uid")), None)
+            require(inst is not None, "请先核验本机实例")
+            require(inst["running"], "实例没有运行")
+        res = {"rows": rows}
+        if not self.writable:
+            res["notice"] = "仅核对本批与已发现的登记 · 全机占用未核实"
+        return res
 
     def _resolve_instance_ctx(self, uid):
-        snap = self.runtime.read_panel_snapshot(
-            proxy_meta_dir=self.proxy_meta_dir,
-            backup_roots=self.backup_roots,
-        )
+        snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
         roots_real = self._allowed_roots_real(snap)
         candidates, _ = self._collect_candidates(None, None, snap, roots_real)
         meta = next((c for c in candidates if c["id"] == uid), None)
         require(meta is not None, "所选实例不再可用")
-        running, phase = self._probe_runtime_state(meta["port"], meta["panel_go"])
+        running, _ = self._probe_runtime_state(meta["port"], meta["panel_go"])
         meta["running"] = running
-        meta["startup_phase"] = phase
         return meta, snap, roots_real
-
-    def issue_prepare_plan(self, uid, rows):
-        disc = self.discover()
-        inst = next((x for x in disc["instances"] if x["id"] == uid), None)
-        require(inst is not None, "请先核验本机实例")
-        require(inst["running"], "实例没有运行")
-        pid = secrets.token_hex(12)
-        h = reconcile.plan_digest("prepare", uid, inst["port"], rows)
-        return self._remember_plan({
-            "id": pid,
-            "uid": uid,
-            "kind": "prepare",
-            "port": inst["port"],
-            "rows": rows,
-            "site": None,
-            "hash": h,
-        })
-
-    def issue_repair_plan(self, uid, site_id):
-        disc = self.discover()
-        inst = next((x for x in disc["instances"] if x["id"] == uid), None)
-        require(inst is not None, "请先核验本机实例")
-        require(inst["running"], "实例没有运行")
-        site = next((s for s in inst["sites"] if s["id"] == site_id), None)
-        require(site is not None, "站点不存在")
-        rows = [reconcile.repair_plan(site, inst["port"])]
-        if not self.writable:
-            return {"rows": rows, "notice": "仅预览 · 不修改反代"}
-        pid = secrets.token_hex(12)
-        h = reconcile.plan_digest("repair", uid, inst["port"], rows, site=site_id)
-        return self._remember_plan({
-            "id": pid,
-            "uid": uid,
-            "kind": "repair",
-            "port": inst["port"],
-            "rows": rows,
-            "site": site_id,
-            "hash": h,
-        })
 
     def _clean_stubs(self, phys_dir):
         if not os.path.isdir(phys_dir):
@@ -1334,9 +1206,8 @@ class PanelService(object):
             if entry.name.lower() in _BOILERPLATE_STUBS and not entry.is_symlink() and entry.is_file(follow_symlinks=False):
                 os.unlink(entry.path)
         for entry in os.scandir(phys_dir):
-            if entry.name in _BENIGN_NEW_ENTRIES:
-                continue
-            raise Denied("新站目录存在非预期文件，已中止：" + entry.name)
+            if entry.name not in _BENIGN_NEW_ENTRIES:
+                raise Denied("新站目录存在非预期文件，已中止：" + entry.name)
 
     def _ensure_single_prepared(self, uid, meta, row):
         """Level-triggered idempotent convergence for one prepared subsite."""
@@ -1346,7 +1217,7 @@ class PanelService(object):
         hosts = list(row["hosts"])
         scheme = row["scheme"]
         phys_root = self._physical_root(dir_name)
-        remark = domains.normalize(domain)["remark"]
+        remark = reconcile.normalize(domain)["remark"]
         tags = (remark, domain, "AnqiDock:" + domain)
 
         existing_pending = next(
@@ -1377,7 +1248,6 @@ class PanelService(object):
                 "failed": False,
             })
 
-        # 1. Converge directory
         if not os.path.lexists(phys_root):
             os.makedirs(phys_root, mode=0o755)
             if os.name == "posix" and pwd is not None and grp is not None:
@@ -1388,8 +1258,7 @@ class PanelService(object):
         st = os.lstat(phys_root)
         require(not stat.S_ISLNK(st.st_mode) and stat.S_ISDIR(st.st_mode), "网站目录状态异常")
 
-        # 2. Converge empty Baota database + user (password stored only in Baota `databases`!)
-        snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
+        snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
         require(snap["databases_state"] == "ok", "宝塔数据库表不可读")
         db_match = next(
             (d for d in snap["databases"] if str(d.get("name") or "").strip().lower() == db_name.lower()),
@@ -1399,7 +1268,7 @@ class PanelService(object):
             require(not pending.get("db_created"), "已建数据库缺失，请核对资源")
             pwd_val = generate_password()
             self.runtime.add_database(db_name, pwd_val, remark)
-            snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
+            snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
             db_match = next(
                 (d for d in snap["databases"] if str(d.get("name") or "").strip().lower() == db_name.lower()),
                 None,
@@ -1425,7 +1294,6 @@ class PanelService(object):
         })
         require(sub_check.get("state") == "ok" and sub_check.get("empty") is True, "目标数据库不可连接或非空")
 
-        # 3. Converge Baota native reverse proxy (kept enabled by default)
         require(snap["sites_state"] == "ok" and snap["domains_state"] == "ok", "宝塔反代列表不可读")
         target_set = {reconcile.canon_host(h) for h in hosts}
         p_matches = [
@@ -1436,11 +1304,9 @@ class PanelService(object):
         proxy = p_matches[0] if p_matches else None
         if proxy is None:
             require(not pending.get("proxy_id"), "已建反代缺失，请核对资源")
-            ordered = list(hosts)
-            if dir_name in ordered:
-                ordered = [dir_name] + [h for h in ordered if h != dir_name]
+            ordered = ([dir_name] + [h for h in hosts if h != dir_name]) if dir_name in hosts else list(hosts)
             self.runtime.create_proxy(ordered, "http://127.0.0.1:" + str(meta["port"]), domain, remark)
-            snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
+            snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
             p_matches = [
                 p for p in snap["proxies"]
                 if {reconcile.canon_host(d) for d in (p.get("domains") or [])} & target_set
@@ -1463,35 +1329,28 @@ class PanelService(object):
                          detail="空库 " + db_name + " · 目录与反代")
         return {"id": pending["id"], "domain": domain, "proxy_id": proxy["id"]}
 
-    def execute_plan(self, data):
+    def apply(self, data):
         require(self.writable, "当前环境不支持写入操作")
         require(data.get("confirmed") is True, "请先确认当前操作")
-        plan = self._plans.get(data.get("id")) if isinstance(data.get("id"), str) else None
-        uid = data.get("uid") or (plan["uid"] if plan else None)
-        kind = data.get("kind") or (plan["kind"] if plan else ("repair" if data.get("site") else "prepare"))
-        rows = data.get("rows") if isinstance(data.get("rows"), list) else (plan["rows"] if plan else None)
-        site_id = data.get("site") if data.get("site") is not None else (plan["site"] if plan else None)
-        token = data.get("hash")
-        require(bool(uid) and isinstance(rows, list) and rows and isinstance(token, str), "计划已失效，请重新检查")
+        uid = data.get("uid")
+        require(isinstance(uid, str) and bool(uid.strip()), "实例标识无效")
 
         with self.store.lock(uid):
             meta, _, _ = self._resolve_instance_ctx(uid)
             require(meta["running"], "实例没有运行")
-            expected = reconcile.plan_digest(kind, uid, meta["port"], rows, site=site_id)
-            require(secrets.compare_digest(expected, token), "计划已变更，请重新检查")
+            if data.get("kind") == "repair" or data.get("site") is not None:
+                sid = number(data.get("site"), 2, 2**32 - 1)
+                return [self._repair_proxy_locked(uid, meta, sid)]
 
-            if kind == "repair":
-                sid = number(site_id, 2, 2**32 - 1)
-                return [self._repair_proxy_locked(uid, meta, sid, rows[0])]
-
-            # Re-verify inventory excluding only already-recorded pending items from this batch
+            rows = data.get("rows")
+            require(isinstance(rows, list) and bool(rows), "建站清单无效")
             batch_domains = [r.get("domain") for r in rows if isinstance(r, dict) and r.get("domain")]
             inv = self.inventory(exclude_pending_uid=uid, exclude_domains=batch_domains)
             items = [
                 {"url": r["domain"], "scheme": r["scheme"], "db": r["db"], "dir": r["dir"], "hosts": r["hosts"]}
                 for r in rows
             ]
-            rechecked = domains.preview(items, inv)
+            rechecked = reconcile.preview(items, inv)
             require(not any(r.get("errors") for r in rechecked), "资源已被占用，请重新核对")
 
             results = []
@@ -1504,50 +1363,39 @@ class PanelService(object):
                         "domain": row.get("domain", ""),
                         "error": str(exc) if isinstance(exc, Denied) else "资源未建齐，请核对后重试",
                     })
-            if not any(r.get("error") for r in results) and plan:
-                self._plans.pop(plan["id"], None)
             return results
 
-    def _repair_proxy_locked(self, uid, meta, sid, expected_row):
+    def _repair_proxy_locked(self, uid, meta, sid):
         disc = self.discover()
         inst = next((x for x in disc["instances"] if x["id"] == uid), None)
         site = next((s for s in (inst["sites"] if inst else ()) if s["id"] == sid), None)
         require(site is not None, "站点不存在")
-        fresh_row = reconcile.repair_plan(site, meta["port"])
-        require(fresh_row == expected_row, "反代归属已变化，请重新检查")
+        row = reconcile.repair_plan(site, meta["port"])
 
-        snap_before = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
+        snap_before = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
         before_ids = {p["id"] for p in snap_before["proxies"]}
-        hosts = list(fresh_row["hosts"])
-        leaf = os.path.basename(_strip_trail(fresh_row["root"]))
+        hosts = list(row["hosts"])
+        leaf = os.path.basename(_strip_trail(row["root"]))
         if leaf in hosts:
             hosts = [leaf] + [h for h in hosts if h != leaf]
 
         self.runtime.create_proxy(
             hosts,
             "http://127.0.0.1:" + str(meta["port"]),
-            fresh_row["domain"],
-            domains.normalize(fresh_row["domain"])["remark"],
+            row["domain"],
+            reconcile.normalize(row["domain"])["remark"],
         )
-        snap_after = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
-        target_set = {reconcile.canon_host(h) for h in fresh_row["hosts"]}
+        snap_after = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
+        target_set = {reconcile.canon_host(h) for h in row["hosts"]}
         created = [
             p for p in snap_after["proxies"]
             if p["id"] not in before_ids and ({reconcile.canon_host(d) for d in (p.get("domains") or [])} & target_set)
         ]
         require(len(created) == 1, "补建反代后未能唯一锁定新反代项目")
         proxy = created[0]
-        try:
-            self._verify_site_http(meta, sid, proxy=proxy, check_gateway=True)
-        except Exception:
-            try:
-                self.runtime.set_proxy_status(proxy["id"], proxy["name"], False)
-            except Exception:
-                pass
-            raise
-        self.store.audit("repair", uid, sid, "repaired", domain=fresh_row["domain"],
+        self.store.audit("repair", uid, sid, "repaired", domain=row["domain"],
                          detail="恢复 :" + str(meta["port"]) + " 宝塔原生反代")
-        return {"id": sid, "proxy_id": proxy["id"], "domain": fresh_row["domain"]}
+        return {"id": sid, "proxy_id": proxy["id"], "domain": row["domain"]}
 
     def recheck(self, uid, sid):
         require(self.writable, "当前环境不支持写入操作")
@@ -1556,113 +1404,6 @@ class PanelService(object):
             require(pending is not None, "待导入站点不存在")
             pending["failed"] = False
             self.store.upsert_pending(pending)
-
-    def _activation_candidates(self, uid, ids):
-        require(
-            type(ids) is list
-            and 1 <= len(ids) <= 100
-            and all(type(s) is int and s > 1 for s in ids)
-            and len(set(ids)) == len(ids),
-            "启用清单无效",
-        )
-        disc = self.discover()
-        inst = next((x for x in disc["instances"] if x["id"] == uid), None)
-        require(inst is not None and inst["running"], "实例未就绪")
-        by_id = {s["id"]: s for s in inst["sites"]}
-        rows = []
-        for sid in ids:
-            site = by_id.get(sid)
-            require(site is not None and site.get("stage"), "站点状态已变更，请刷新后重试")
-            ready = site.get("stage") == "ready" and site.get("checks") == ["ok", "ok", "ok", "ok"]
-            sig = digest([site["domain"], site["hosts"], site["db"], site["root"], site.get("template"), site.get("actual_url")]) if ready else None
-            rows.append({
-                "id": sid,
-                "domain": site["domain"],
-                "db": site["db"],
-                "root": site["root"],
-                "target_url": site.get("target_url"),
-                "actual_url": site.get("actual_url"),
-                "progress": site.get("progress"),
-                "ready": ready,
-                "signature": sig,
-            })
-        neighbors, impact = reconcile.impact_summary(inst["sites"])
-        return inst, rows, neighbors, impact
-
-    def review_activation(self, uid, ids):
-        require(self.writable, "当前环境不支持写入操作")
-        inst, rows, neighbors, impact = self._activation_candidates(uid, ids)
-        pid = secrets.token_hex(12)
-        h = reconcile.plan_digest("activate", uid, inst["port"], rows, neighbors=neighbors, impact=impact)
-        return self._remember_plan({
-            "id": pid,
-            "uid": uid,
-            "kind": "activate",
-            "port": inst["port"],
-            "rows": rows,
-            "neighbors": neighbors,
-            "impact": impact,
-            "hash": h,
-        })
-
-    def _primary_forbidden_tokens(self, meta):
-        tokens = {"127.0.0.1"}
-        info = self._query_subsite_readonly(meta["mysql"])
-        if info.get("state") == "ok":
-            for k in ("seo_title", "site_name", "base_url"):
-                val = str(info.get(k) or "").strip()
-                if val:
-                    tokens.add(val)
-            parsed = reconcile.parse_base_url(info.get("base_url") or "")
-            if parsed["ok"] and parsed["host"]:
-                tokens.add(parsed["host"])
-        return tokens
-
-    def _site_markers(self, meta, sub_mysql, domain, is_primary=False):
-        info = self._query_subsite_readonly(sub_mysql)
-        require(info.get("state") == "ok" and not info.get("empty"), "无法读取站点数据库特征")
-        forbidden = set() if is_primary else self._primary_forbidden_tokens(meta)
-        markers = []
-        for raw in (info.get("seo_title"), info.get("site_name"), info.get("base_url"), domain):
-            val = str(raw or "").strip()
-            if val and val not in forbidden and val not in markers:
-                markers.append(val)
-        return markers, forbidden
-
-    def _verify_site_http(self, meta, sid, proxy=None, sub_mysql=None, domain=None, hosts=None, check_gateway=True):
-        if sub_mysql is None or domain is None:
-            main_db = self._query_main_websites(meta["mysql"])
-            require(main_db["state"] == "ok", "主库无法读取")
-            wrow = next((r for r in main_db["rows"] if r["id"] == sid), None)
-            require(wrow is not None, "站点记录不存在")
-            sub_mysql = wrow["site_mysql"]
-            s_info = self._query_subsite_readonly(sub_mysql)
-            require(s_info.get("state") == "ok", "无法读取站点配置")
-            parsed = reconcile.parse_base_url(s_info.get("base_url") or "")
-            domain = parsed["host"] if parsed["ok"] else ("127.0.0.1" if sid == 1 else "")
-            require(bool(domain), "站点规范域名无效")
-            if proxy is None:
-                snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
-                proxy = next(
-                    (p for p in snap["proxies"] if domain in {reconcile.canon_host(d) for d in (p.get("domains") or [])}),
-                    None,
-                )
-            hosts = list(proxy["domains"]) if proxy and proxy.get("domains") else [domain]
-
-        markers, forbidden = self._site_markers(meta, sub_mysql, domain, is_primary=(sid == 1))
-        require(bool(markers), "站点缺少可区分于默认主站的正文特征")
-        probe.probe_app_site(meta["port"], domain, markers, forbidden=forbidden, fetch=self.fetch)
-        if check_gateway and proxy is not None:
-            probe.probe_gateway_site(
-                hosts or [domain],
-                domain,
-                markers,
-                forbidden=forbidden,
-                ssl_enabled=bool(proxy.get("ssl_enabled")),
-                http_port=self.nginx_http_port,
-                https_port=self.nginx_https_port,
-                fetch=self.fetch,
-            )
 
     def _insert_active_website(self, meta, pending, password):
         """Deferred registration: write complete `status=1` row to `websites` only at activation time."""
@@ -1739,15 +1480,12 @@ class PanelService(object):
                 raise
             raise Denied("写入主库 websites 失败") from None
         finally:
-            if cur is not None:
-                try:
-                    cur.close()
-                except Exception:
-                    pass
-            try:
-                conn.close()
-            except Exception:
-                pass
+            for obj in (cur, conn):
+                if obj is not None:
+                    try:
+                        obj.close()
+                    except Exception:
+                        pass
 
     def _delete_website_row(self, meta, website_id, strict=False):
         wid = int(website_id)
@@ -1779,15 +1517,12 @@ class PanelService(object):
                     raise
                 raise Denied("从主库移除残留记录失败") from None
         finally:
-            if cur is not None:
-                try:
-                    cur.close()
-                except Exception:
-                    pass
-            try:
-                conn.close()
-            except Exception:
-                pass
+            for obj in (cur, conn):
+                if obj is not None:
+                    try:
+                        obj.close()
+                    except Exception:
+                        pass
 
     def remove_stale(self, data):
         """Remove a residual AnQiCMS `websites` row or pending record whose Baota site & DB are both deleted."""
@@ -1810,26 +1545,17 @@ class PanelService(object):
                     "该待办分站仍有关联的宝塔网站或数据库，无法作为残留记录移除",
                 )
                 self.store.remove_pending(uid, sid)
-                self.store.audit(
-                    "cleanup", uid, sid, "cleaned",
-                    domain=str(pending.get("domain") or ""),
-                    detail="已清理失效待办记录",
-                )
+                self.store.audit("cleanup", uid, sid, "cleaned", domain=str(pending.get("domain") or ""), detail="已清理失效待办记录")
                 return {"id": sid, "kind": "pending"}
 
             meta, _, _ = self._resolve_instance_ctx(uid)
             w_site = next((s for s in inst.get("sites") or [] if not s.get("stage") and int(s["id"]) == sid), None)
             require(w_site is not None, "未找到该站点记录，可能已被移除")
-            require(
-                w_site.get("stale") is True,
-                "该站点在宝塔面板中仍有关联网站或数据库，无法直接移除主库记录",
-            )
+            require(w_site.get("stale") is True, "该站点在宝塔面板中仍有关联网站或数据库，无法直接移除主库记录")
             self._delete_website_row(meta, sid, strict=True)
             label = next(
-                (
-                    x for x in (w_site.get("domain"), w_site.get("name"), w_site.get("remark"), w_site.get("db"))
-                    if isinstance(x, str) and re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", x)
-                ),
+                (x for x in (w_site.get("domain"), w_site.get("name"), w_site.get("remark"), w_site.get("db"))
+                 if isinstance(x, str) and re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", x)),
                 "",
             )
             self.store.audit("cleanup", uid, sid, "cleaned", domain=label, detail="已从主库移除残留登记")
@@ -1853,53 +1579,31 @@ class PanelService(object):
     def activate_sites(self, data):
         require(self.writable, "当前环境不支持写入操作")
         require(data.get("confirmed") is True, "请确认启用清单")
-        plan = self._plans.get(data.get("id")) if isinstance(data.get("id"), str) else None
-        uid = data.get("uid") or (plan["uid"] if plan else None)
-        chosen_ids = data.get("ids")
-        token = data.get("hash")
-        require(bool(uid) and isinstance(chosen_ids, list) and chosen_ids and isinstance(token, str), "启用计划已失效")
+        uid = data.get("uid")
+        require(isinstance(uid, str) and bool(uid.strip()), "实例标识无效")
+        ids = data.get("ids")
+        require(
+            type(ids) is list and 1 <= len(ids) <= 100 and all(type(s) is int and s > 1 for s in ids) and len(set(ids)) == len(ids),
+            "启用清单无效",
+        )
 
         with self.store.lock(uid):
             meta, snap, _ = self._resolve_instance_ctx(uid)
             require(meta["running"], "实例未运行")
-            review_rows = data.get("review_rows") if isinstance(data.get("review_rows"), list) else (plan["rows"] if plan else None)
-            if review_rows is None:
-                _, review_rows, exp_neighbors, exp_impact = self._activation_candidates(uid, chosen_ids)
-            else:
-                exp_neighbors = plan["neighbors"] if plan else data.get("neighbors", 0)
-                exp_impact = plan["impact"] if plan else data.get("impact", "")
+            disc = self.discover()
+            inst = next((x for x in disc["instances"] if x["id"] == uid), None)
+            require(inst is not None and inst["running"], "实例未就绪")
+            by_id = {s["id"]: s for s in inst["sites"]}
+            for sid in ids:
+                site = by_id.get(sid)
+                require(
+                    site is not None and site.get("stage") == "ready" and site.get("checks") == ["ok", "ok", "ok", "ok"],
+                    "待启用站点内容或核对状态已变化，请刷新后重试",
+                )
 
-            expected_hash = reconcile.plan_digest(
-                "activate", uid, meta["port"], review_rows, neighbors=exp_neighbors, impact=exp_impact
-            )
-            require(secrets.compare_digest(expected_hash, token), "启用清单已过期或变更，请重新检查")
-            if plan:
-                self._plans.pop(plan["id"], None)
-
-            inst_now, current_rows, cur_neighbors, cur_impact = self._activation_candidates(uid, chosen_ids)
-            require((cur_neighbors, cur_impact) == (exp_neighbors, exp_impact), "同实例在用站点范围已变化，请重新检查")
-            review_by_id = {r["id"]: r for r in review_rows}
-            require(
-                all(r["ready"] and r == review_by_id.get(r["id"]) for r in current_rows),
-                "待启用站点内容或核对状态已变化，请重新检查",
-            )
-
-            # Pre-sample healthy existing sites (primary #1 + up to 1 active subsite) before mutation
-            sample_ids = []
-            for s in inst_now["sites"]:
-                if not s.get("host_only") and not s.get("stage") and s["checks"] == ["ok", "ok", "ok", "ok"]:
-                    if s["id"] == 1 or len(sample_ids) < 2:
-                        try:
-                            self._verify_site_http(meta, s["id"], check_gateway=(s["proxy_id"] is not None))
-                            sample_ids.append(s["id"])
-                        except Exception:
-                            if s["id"] == 1:
-                                pass
-
-            # Stage deferred `websites` insertions
             staged = []
             try:
-                for sid in chosen_ids:
+                for sid in ids:
                     pending = self.store.find_pending(uid, sid)
                     require(pending is not None, "待启用预留记录不存在")
                     pw = self.runtime.get_db_password(pending["db"])
@@ -1909,18 +1613,17 @@ class PanelService(object):
                         proxy is not None and reconcile.proxy_rules_match(proxy, pending["hosts"], meta["port"], pending["domain"]),
                         "预留反代状态异常",
                     )
+                    if not proxy.get("enabled", True):
+                        self.runtime.set_proxy_status(proxy["id"], proxy["name"], True)
                     wid = self._insert_active_website(meta, pending, pw)
-                    staged.append((sid, wid, pending, pw, proxy))
+                    staged.append((sid, wid, pending))
 
-                # Single merged Go restart across the whole batch
                 self._restart_and_wait(meta)
-
-                # Verify sampled neighbors immediately after Go restart
-                for n_id in sample_ids:
-                    self._verify_site_http(meta, n_id, check_gateway=False)
             except Exception:
-                for sid, wid, pending, _, _ in staged:
+                for sid, wid, pending in staged:
                     self._delete_website_row(meta, wid)
+                    pending["failed"] = True
+                    self.store.upsert_pending(pending)
                     self.store.audit("rollback", uid, sid, "rolled_back", domain=pending["domain"])
                 if staged:
                     try:
@@ -1929,58 +1632,7 @@ class PanelService(object):
                         pass
                 raise
 
-            enabled_ids = []
-            failed_ids = []
-            need_cleanup_restart = False
-
-            for sid, wid, pending, pw, proxy in staged:
-                sub_mysql = {
-                    "database": pending["db"],
-                    "user": pending["db"],
-                    "password": pw,
-                    "host": meta["mysql"].get("host") or "127.0.0.1",
-                    "port": meta["mysql"].get("port") or DEFAULT_MYSQL_PORT,
-                }
-                proxy_opened = False
-                try:
-                    # Layer-1 app port check, then ensure Nginx reverse proxy is active & run Layer-2 gateway check
-                    self._verify_site_http(
-                        meta, wid, proxy=proxy, sub_mysql=sub_mysql,
-                        domain=pending["domain"], hosts=pending["hosts"], check_gateway=False,
-                    )
-                    p_after = proxy
-                    if not proxy.get("enabled", True):
-                        self.runtime.set_proxy_status(proxy["id"], proxy["name"], True)
-                        proxy_opened = True
-                        snap_check = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
-                        p_after = next((p for p in snap_check["proxies"] if p["id"] == proxy["id"]), None)
-                        require(p_after is not None and p_after.get("enabled") is True, "反代启用后回读未生效")
-                    self._verify_site_http(
-                        meta, wid, proxy=p_after, sub_mysql=sub_mysql,
-                        domain=pending["domain"], hosts=pending["hosts"], check_gateway=True,
-                    )
-                    for n_id in sample_ids:
-                        self._verify_site_http(meta, n_id, check_gateway=False)
-                    self.store.remove_pending(uid, sid)
-                    self.store.audit("activate", uid, wid, "enabled", domain=pending["domain"])
-                    enabled_ids.append(sid)
-                except Exception:
-                    if proxy_opened:
-                        try:
-                            self.runtime.set_proxy_status(proxy["id"], proxy["name"], False)
-                        except Exception:
-                            pass
-                    self._delete_website_row(meta, wid)
-                    need_cleanup_restart = True
-                    pending["failed"] = True
-                    self.store.upsert_pending(pending)
-                    self.store.audit("rollback", uid, sid, "rolled_back", domain=pending["domain"])
-                    failed_ids.append(sid)
-
-            if need_cleanup_restart:
-                try:
-                    self._restart_and_wait(meta)
-                except Exception:
-                    pass
-
-            return {"enabled": enabled_ids, "failed": failed_ids}
+            for sid, wid, pending in staged:
+                self.store.remove_pending(uid, sid)
+                self.store.audit("activate", uid, wid, "enabled", domain=pending["domain"])
+            return {"enabled": list(ids), "failed": []}

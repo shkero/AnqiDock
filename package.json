@@ -1,6 +1,0 @@
-{
-  "name": "anqidock-offline-tests",
-  "private": true,
-  "scripts": {"test:ui": "python -m tests.browser"},
-  "devDependencies": {"playwright": "1.62.1"}
-}

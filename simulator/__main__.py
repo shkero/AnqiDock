@@ -4,40 +4,19 @@ import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-import secrets
 import tempfile
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
-from anqidock.dockcore.rpc import respond
-from .service import Lab
+from anqidock import anqidock_main
+from .host import LabHost
 
 WEB = Path(__file__).resolve().parents[1] / "anqidock"
 FILES = {"/anqidock/static/app.css": "text/css", "/anqidock/static/app.js": "text/javascript"}
 
 
-def state_path(path):
-    """Only resume an explicitly marked lab directory."""
-    if not path.name or path.name == "..":
-        raise ValueError("请选择独立的演练数据子目录")
-    root = path.parent.resolve() / path.name
-    marker = root / ".anqidock-lab"
-    if root.is_symlink() or root.resolve() != root or root.is_mount():
-        raise ValueError("演练数据目录不能是链接或挂载点")
-    if root.exists():
-        if (
-            not marker.is_file()
-            or marker.is_symlink()
-            or marker.stat().st_size != 3
-            or marker.read_bytes() != b"v1\n"
-        ):
-            raise ValueError("目录未标记为演练环境，请提供未使用的新路径")
-    else:
-        root.mkdir(parents=True, mode=0o700)
-        marker.write_bytes(b"v1\n")
-    return root
-
-
-def make_server(lab, port=0):
-    token = secrets.token_urlsafe(32)
+def make_server(host, port=0):
+    session = {"login": True}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -50,11 +29,6 @@ def make_server(lab, port=0):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header(
-                "Content-Security-Policy",
-                "default-src 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; "
-                "object-src 'none'; base-uri 'none'; form-action 'self'",
-            )
             self.end_headers()
             try:
                 self.wfile.write(body)
@@ -64,15 +38,9 @@ def make_server(lab, port=0):
         def do_GET(self):
             if self.headers.get("Host") != address:
                 return self.reply("{}", status=403)
-            if self.path == "/":
-                html = (
-                    (WEB / "index.html")
-                    .read_text("utf-8")
-                    .replace(
-                        'id="anqidock"',
-                        'id="anqidock" data-role="local" data-session="%s"' % token,
-                    )
-                )
+            req_path = urlsplit(self.path).path
+            if req_path == "/":
+                html = (WEB / "index.html").read_text("utf-8")
                 return self.reply(
                     '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
                     '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -81,29 +49,37 @@ def make_server(lab, port=0):
                     + "</body></html>",
                     "text/html",
                 )
-            if self.path in FILES:
+            if req_path in FILES:
                 return self.reply(
-                    (WEB / "static" / self.path.rsplit("/", 1)[1]).read_text("utf-8"), FILES[self.path]
+                    (WEB / "static" / req_path.rsplit("/", 1)[1]).read_text("utf-8"),
+                    FILES[req_path],
                 )
             return self.reply("{}", status=404)
 
         def do_POST(self):
+            parsed = urlsplit(self.path)
             if (
-                self.path != "/rpc/local"
+                parsed.path != "/plugin"
                 or self.headers.get("Host") != address
                 or self.headers.get("Origin") != "http://" + address
-                or self.headers.get("Content-Type") != "application/json"
-                or not secrets.compare_digest(
-                    self.headers.get("X-AnqiDock", "").encode(), token.encode()
-                )
             ):
                 return self.reply("{}", status=403)
             try:
-                length = int(self.headers["Content-Length"])
+                length = int(self.headers.get("Content-Length") or "0")
                 if length < 1 or length > 65536:
                     return self.reply("{}", status=413)
-                params = json.loads(self.rfile.read(length))
-                result = respond(lab.request, params["op"], params.get("data", {}))
+                args = {k: v[-1] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
+                form = {k: v[-1] for k, v in parse_qs(self.rfile.read(length).decode("utf-8"), keep_blank_values=True).items()}
+                req = SimpleNamespace(
+                    method="POST",
+                    path=parsed.path,
+                    scheme="http",
+                    host=address,
+                    args=args,
+                    form=form,
+                    headers=self.headers,
+                )
+                result = anqidock_main.respond(anqidock_main._management, req, session, host.service)
                 return self.reply(json.dumps(result, ensure_ascii=False))
             except (ValueError, TypeError, KeyError, RecursionError):
                 return self.reply("{}", status=400)
@@ -121,19 +97,20 @@ def main():
     parser.add_argument("--state", type=Path, help="Private persistent rehearsal directory")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="anqidock-") as temporary:
-        try:
-            directory = state_path(args.state) if args.state else Path(temporary).resolve()
-        except (OSError, ValueError) as exc:
-            parser.error(str(exc) if isinstance(exc, ValueError) else "无法安全打开演练目录")
-        lab = Lab(directory, args.sites, args.instances)
-        try:
-            with make_server(lab, args.port) as server:
-                print("Local lab:", "http://127.0.0.1:" + str(server.server_port) + "/", flush=True)
+        if args.state:
+            directory = args.state.resolve()
+            if directory.is_symlink():
+                parser.error("演练数据目录不能是软链")
+            directory.mkdir(parents=True, exist_ok=True)
+            host = LabHost(directory, count=args.sites, instances=args.instances, persist=True)
+        else:
+            host = LabHost(Path(temporary).resolve(), count=args.sites, instances=args.instances, persist=False)
+        with make_server(host, args.port) as server:
+            print("Local lab:", "http://127.0.0.1:" + str(server.server_port) + "/", flush=True)
+            try:
                 server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            lab.close()
+            except KeyboardInterrupt:
+                pass
 
 
 if __name__ == "__main__":

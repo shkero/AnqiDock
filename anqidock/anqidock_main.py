@@ -22,18 +22,15 @@ if not __package__:
         spec.loader.exec_module(package)
         sys.modules.setdefault(__package__, package)
 
-from .dockcore import baota_acl, reconcile
-from .dockcore.domains import preview
-from .dockcore.guard import number, require
-from .dockcore.rpc import respond
+from .dockcore import baota_acl
+from .dockcore.reconcile import Denied, number, require
 from .dockcore.state import StateStore
 
 PRIVATE = Path("/www/server/panel/data/anqidock")
 READONLY_NOTICE = "当前环境仅支持只读查看和建站预览。"
+_READONLY_OPS = ("state", "discover", "plan")
+_WRITABLE_OPS = ("state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale")
 
-# Short-lived preview inventory cache (names only, max 30s) for debounced form edits.
-_INVENTORIES = {}
-_INVENTORY_LOCK = Lock()
 _DEFAULT_SERVICE = None
 _SERVICE_LOCK = Lock()
 
@@ -46,24 +43,18 @@ def _get_service(private_dir=PRIVATE):
         return _DEFAULT_SERVICE
 
 
-def _preview_inventory(data, known=None):
-    key = data.get("inventory")
-    scope = (data.get("uid"), data.get("path"), data.get("port"))
-    with _INVENTORY_LOCK:
-        now = time.monotonic()
-        for expired in [k for k, val in _INVENTORIES.items() if val[0] <= now]:
-            del _INVENTORIES[expired]
-        if known is None:
-            entry = _INVENTORIES.get(key) if isinstance(key, str) else None
-            return entry[2] if entry and entry[1] == scope else None
-        if len(_INVENTORIES) >= 8:
-            del _INVENTORIES[next(iter(_INVENTORIES))]
-        key = secrets.token_hex(16)
-        _INVENTORIES[key] = (now + 30, scope, known)
-        return key
+def respond(handler, *args):
+    try:
+        return dict(ok=True, data=handler(*args))
+    except Denied as exc:
+        return dict(ok=False, message=str(exc))
+    except (TypeError, ValueError, KeyError, OSError, AttributeError):
+        return dict(ok=False, message="请求或资源状态无效，请刷新后重试")
+    except Exception:
+        return dict(ok=False, message="操作未完成，请检查运行环境与步骤回读结果")
 
 
-def _management(request, session):
+def _management(request, session, service=None):
     require(
         request.method == "POST"
         and request.path.rstrip("/") == "/plugin"
@@ -93,7 +84,7 @@ def _management(request, session):
     require(len(raw) < 65536, "请求过大")
     data = json.loads(raw)
     require(isinstance(data, dict), "无效请求")
-    return _dispatch(op, data)
+    return _dispatch(op, data, service=service)
 
 
 def _dispatch(op, data, service=None):
@@ -101,75 +92,40 @@ def _dispatch(op, data, service=None):
     now = int(time.time())
 
     if not svc.writable:
-        notice = svc.runtime.missing_reason or READONLY_NOTICE
-        require(op in ("state", "poll", "discover", "plan"), READONLY_NOTICE)
-        base = {"mode": "panel", "writable": False, "now": now, "jobs": [], "windows": [], "notice": notice}
-        if op == "poll":
-            return base
-        if op == "plan":
-            if "site" in data:
-                disc = svc.discover(data.get("path"), data.get("port"))
-                view = reconcile.catalog(disc, now)
-                inst = next((x for x in view["instances"] if x["id"] == data.get("uid")), None)
-                require(inst is not None, "请先核验本机实例")
-                site = next((s for s in inst["sites"] if s["id"] == data["site"]), None)
-                require(site is not None, "站点不存在")
-                return {"rows": [reconcile.repair_plan(site, inst["port"])], "notice": "仅预览 · 不修改反代"}
-            cached = _preview_inventory(data)
-            if cached is None:
-                cached = svc.inventory(data.get("path"), data.get("port"))
-                key = _preview_inventory(data, cached)
-            else:
-                key = data["inventory"]
-            return {
-                "rows": preview(data["items"], cached),
-                "inventory": key,
-                "notice": "仅核对本批与已发现的登记 · 全机占用未核实",
-            }
-        disc = svc.discover(data.get("path"), data.get("port")) if op == "discover" else svc.discover()
-        return dict(base, audit=svc.store.recent_audit(), **reconcile.catalog(disc, now))
+        require(op in _READONLY_OPS, READONLY_NOTICE)
+    else:
+        require(op in _WRITABLE_OPS, "仅支持本机站点检查、建站准备、导入核对、反代启用与残留记录清理")
 
-    require(
-        op in ("state", "poll", "discover", "plan", "apply", "recheck_site", "review_activation", "activate", "remove_stale"),
-        "仅支持本机站点检查、建站准备、导入核对、反代启用与残留记录清理",
-    )
-    base = {"mode": "panel", "writable": True, "now": now, "jobs": [], "windows": []}
-    if op == "poll":
-        return base
-    if op == "recheck_site":
-        svc.recheck(data["uid"], number(data["site"], 2, 2**32 - 1))
-        return dict(base, audit=svc.store.recent_audit(), **reconcile.catalog(svc.discover(), now))
-    if op == "remove_stale":
-        return svc.remove_stale(data)
+    if op == "plan":
+        return svc.preview_plan(data)
     if op == "apply":
-        return svc.execute_plan(data)
-    if op == "review_activation":
-        return svc.review_activation(data["uid"], data["ids"])
+        return svc.apply(data)
     if op == "activate":
         return svc.activate_sites(data)
-    if op == "plan":
-        if "site" in data:
-            return svc.issue_repair_plan(data["uid"], data["site"])
-        cached = _preview_inventory(data)
-        if cached is None:
-            cached = svc.inventory()
-            key = _preview_inventory(data, cached)
-        else:
-            key = data["inventory"]
-        rows = preview(data["items"], cached)
-        if any(r["errors"] for r in rows):
-            return {"rows": rows, "inventory": key}
-        plan = svc.issue_prepare_plan(data["uid"], rows)
-        return dict(plan, inventory=key)
-
-    if op == "discover":
+    if op == "remove_stale":
+        return svc.remove_stale(data)
+    if op == "recheck_site":
+        svc.recheck(data["uid"], number(data["site"], 2, 2**32 - 1))
+        disc = svc.discover()
+    elif op == "discover":
         disc = svc.discover(data.get("path"), data.get("port"))
         if data.get("path") and disc.get("instances"):
             for inst in disc["instances"]:
                 svc.store.remember_manual(inst["id"], data["path"], inst["port"])
     else:
         disc = svc.discover()
-    return dict(base, audit=svc.store.recent_audit(), **reconcile.catalog(disc, now))
+
+    res = {
+        "mode": "panel",
+        "writable": svc.writable,
+        "inspected": now,
+        "audit": svc.store.recent_audit(),
+        "instances": disc["instances"],
+        "evidence": disc["evidence"],
+    }
+    if not svc.writable:
+        res["notice"] = svc.runtime.missing_reason or READONLY_NOTICE
+    return res
 
 
 class anqidock_main(object):
