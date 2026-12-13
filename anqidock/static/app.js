@@ -156,9 +156,9 @@
     return `<div class="toolbar"><div class="filters"><div class="host">${select}${host}</div>${pills}</div>
       <div class="tools"><label class="search">${icon("search")}<input type="search" aria-label="搜索域名或数据库" id="ad-query" placeholder="搜索域名或数据库" value="${esc(c.query)}"></label>
       ${state.writable && ready>1 ? btn("readyBatch","批量启用 "+ready,"btn text",'id="ad-ready-batch" '+disabled(stale||!inst.running)) : ""}
-      ${btn("drawer",icon("clock")+"最近操作","quiet")}${btn("refresh",icon("refresh")+"巡检","quiet")}
+      ${btn("drawer",icon("clock")+"最近操作","quiet")}${btn("refresh",icon("refresh")+"刷新","quiet")}
       ${btn("create",create,builder?"btn":"btn primary",disabled(!builder&&(stale||!inst.running)))}</div></div>
-      ${stale ? notice("巡检失败，仍显示 "+t(state.inspected)+" 的结果。请重新巡检。",true) : ""}
+      ${stale ? notice("刷新失败，仍显示 "+t(state.inspected)+" 的数据，请重试。",true) : ""}
       ${inst.db_status && inst.db_status!=="ok" ? notice("无法核对主库登记，请检查数据库连接和权限。",true) : ""}
       <div class="workspace">
       ${pending.length&&!builder?`<section class="staging" aria-label="待上线准备区">${pending.map(s=>stageRow(s,pending.length>1)).join("")}</section>`:""}
@@ -307,7 +307,7 @@
   });
 
   function createNote() {
-    return state.writable ? "先创建独立空库、站点目录与暂停态反代（回源 127.0.0.1:"+instance().port+"），导入文件与 SQL 后再启用" :
+    return state.writable ? "仅建空库、目录与停用反代，上传文件并导入 SQL 后启用" :
       "仅预览 · 全机占用未核实　"+(state.notice||"当前为只读模式");
   }
 
@@ -323,8 +323,8 @@
     remember();
     const panel=document.createElement("section");
     panel.className="workbench";
-    panel.innerHTML=`<div class="between"><h2>批量新建分站</h2><small>每行一个域名；裸域默认推导 www 主域名并同时绑定裸域</small></div>
-      <textarea id="ad-domains" rows="3" aria-label="域名清单" placeholder="每行一个域名，可批量粘贴" autocomplete="off" spellcheck="false"></textarea>
+    panel.innerHTML=`<div class="between"><h2>批量新建分站</h2><small>一行一个域名，根域自动绑定 www</small></div>
+      <textarea id="ad-domains" rows="3" aria-label="域名清单" placeholder="例如 abc.com 或 sub.abc.com，支持多行粘贴" autocomplete="off" spellcheck="false"></textarea>
       <div id="ad-preview"></div><div class="actions"><span id="ad-action-note" role="status">${esc(createNote())}</span>
       ${btn("cancelCreate","取消")}${state.writable?btn("submitCreate","创建 0 个分站","btn primary","disabled"):""}</div>`;
     builder = {panel,seq:0, edits:new Map(), plan:null, keys:[], lines:[], orphan:[], added:[]};
@@ -446,7 +446,7 @@
 
   async function submitPlan(plan) {
     if (!plan) return;
-    if (stale) return toast("请重新巡检后再创建");
+    if (stale) return toast("请先刷新后再创建");
     const area = builder?.panel || $(".body", dialog);
     area.inert = true;
     let results;
@@ -548,7 +548,7 @@
         if (!site?.todo && filtered().some(s => s.id === id)) expandSite(id, true);
         return;
       }
-      case "refresh": await refresh(); return toast("巡检已更新");
+      case "refresh": await refresh(); return toast("已刷新");
       case "drawer": return openDrawer(trigger);
       case "dismiss": return dismiss();
       case "cancelCreate": return cancelCreate();

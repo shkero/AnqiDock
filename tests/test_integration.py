@@ -336,7 +336,7 @@ class StatefulIntegrationTests(unittest.TestCase):
                 self.assertEqual(len(h.websites), 1)
                 self.assertEqual(h.databases[-1]["ps"], "beta.cn")
                 self.assertEqual(h.sites[-1]["ps"], "beta.cn")
-                self.assertEqual(svc.store.recent_audit()[0]["detail"], "空库 beta_cn · 暂停态反代")
+                self.assertEqual(svc.store.recent_audit()[0]["detail"], "空库 beta_cn · 停用反代")
                 state_raw = svc.store.path.read_text("utf-8")
                 for db in h.databases:
                     if db["name"] != "anqi_main":

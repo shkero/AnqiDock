@@ -1465,7 +1465,7 @@ class PanelService(object):
 
         self._clean_stubs(phys_root)
         self.store.audit("prepare", uid, pending["id"], "pending", domain=domain,
-                         detail="空库 " + db_name + " · 暂停态反代")
+                         detail="空库 " + db_name + " · 停用反代")
         return {"id": pending["id"], "domain": domain, "proxy_id": proxy["id"]}
 
     def execute_plan(self, data):
@@ -1577,7 +1577,7 @@ class PanelService(object):
         rows = []
         for sid in ids:
             site = by_id.get(sid)
-            require(site is not None and site.get("stage"), "站点已变化，请重新巡检")
+            require(site is not None and site.get("stage"), "站点状态已变更，请刷新后重试")
             ready = site.get("stage") == "ready" and site.get("checks") == ["ok", "ok", "ok", "ok"]
             sig = digest([site["domain"], site["hosts"], site["db"], site["root"], site.get("template"), site.get("actual_url")]) if ready else None
             rows.append({

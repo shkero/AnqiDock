@@ -29,7 +29,7 @@ from .dockcore.rpc import respond
 from .dockcore.state import StateStore
 
 PRIVATE = Path("/www/server/panel/data/anqidock")
-READONLY_NOTICE = "当前面板仅支持只读巡检和建站预览。"
+READONLY_NOTICE = "当前环境仅支持只读查看和建站预览。"
 
 # Short-lived preview inventory cache (names only, max 30s) for debounced form edits.
 _INVENTORIES = {}
@@ -131,7 +131,7 @@ def _dispatch(op, data, service=None):
 
     require(
         op in ("state", "poll", "discover", "plan", "apply", "recheck_site", "review_activation", "activate"),
-        "仅支持本机站点巡检、建站准备、导入核对与反代启用",
+        "仅支持本机站点检查、建站准备、导入核对与反代启用",
     )
     base = {"mode": "panel", "writable": True, "now": now, "jobs": [], "windows": []}
     if op == "poll":
