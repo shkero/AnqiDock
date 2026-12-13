@@ -382,7 +382,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         "checks": ["ok", "ok", "ok", "ok"],
         "issues": [],
         "protected": True,
-        "protect_reasons": ["启用前保持隔离"],
+        "protect_reasons": [],
         "backup": {"status": "uncovered", "db_status": "uncovered", "site_status": "uncovered", "last_time": None, "detail": "待启用分站"},
         "db_registered": "ok",
         "shared_db_user": False,
