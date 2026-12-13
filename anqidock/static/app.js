@@ -15,6 +15,7 @@
   const disabled = yes => yes ? "disabled" : "";
   const t = stamp => stamp ? new Date(stamp * 1000).toLocaleTimeString("zh-CN", {hour:"2-digit",minute:"2-digit",hour12:false}) : "—";
   const notice = (text, warn=false) => `<div class="notice ${warn?"error":""}">${icon(warn?"warn":"lock")}<span>${esc(text)}</span></div>`;
+  const blastNotice = (port, neighbors) => `<div class="notice blast">${icon("warn")}<div><strong>影响范围提示：实例 :${esc(port)} 将重启</strong><p>将写入主库 <code>websites</code> 并重启共享 Go 实例，期间同实例 <b>${neighbors}</b> 个在线站点将受短暂重启波及；若启动探针未就绪，将自动回退本次主库登记。</p></div></div>`;
   const input = (id, label, value="", type="text", extra="") =>
     `<label class="field">${esc(label)}<input id="ad-${id}" type="${type}" value="${esc(value)}" autocomplete="off" ${extra}></label>`;
   const field = id => $("#ad-" + id);
@@ -50,7 +51,8 @@
   root.insertAdjacentHTML("beforeend", '<div class="wrap"></div><dialog aria-labelledby="ad-title"></dialog><div hidden class="toast" role="status"></div>');
   const wrap = $(".wrap"), dialog = $("dialog");
   const contexts = new Map();
-  let state, uid, timer, busy=false, modalAction, manual=null, version=0, stale=false, builder=null, returnFocus, drawerTrigger;
+  const copyTimers = new WeakMap();
+  let state, uid, timer, busy=false, modalAction, manual=null, version=0, stale=false, builder=null, returnFocus, drawerTrigger, booted=false;
 
   const scope = () => ({...manual, uid});
   const instance = () => state?.instances.find(x => x.id === uid);
@@ -62,7 +64,19 @@
     const {filter, query} = context();
     return s.id !== 1 && (filter === "all" || s[filter]) && (siteTitle(s) + " " + (s.name || "") + " " + s.db).toLowerCase().includes(query.trim().toLowerCase());
   });
-  const remember = () => { if ($(".scroller")) context().scroll = $(".scroller").scrollTop; };
+  const scrollBox = () => $(".workspace") || $(".scroller");
+  const remember = () => { const box = scrollBox(); if (box) context().scroll = box.scrollTop; };
+  const canTransition = () =>
+    booted && !document.hidden && typeof document.startViewTransition === "function" &&
+    !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  async function transition(mutate) {
+    if (!canTransition()) { mutate(); return; }
+    try {
+      await document.startViewTransition(() => { mutate(); }).updateCallbackDone;
+    } catch {
+      mutate();
+    }
+  }
   function toast(text) {
     const el = $(".toast");
     el.hidden = false;
@@ -77,7 +91,7 @@
     dialog.className = options.wide ? "wide" : "";
     dialog.innerHTML = `<div class="between"><h2 id="ad-title">${esc(title)}</h2>${btn("close",icon("close"),"inline",'aria-label="关闭"')}</div>
       <div class="body stack">${body}<div hidden class="notice error" role="alert"></div></div>
-      <div class="actions ad-dialog-actions"><span class="muted" id="ad-dialog-note"></span>${btn("close",label?"取消":"关闭")}${label?btn("confirm",esc(label),"btn primary",disabled(options.disabled)):""}</div>`;
+      <div class="actions ad-dialog-actions"><span class="muted" id="ad-dialog-note"></span>${btn("close",label?"取消":"关闭")}${label?btn("confirm",esc(label),options.danger?"btn danger":"btn primary",disabled(options.disabled)):""}</div>`;
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
   }
@@ -103,28 +117,73 @@
     try {
       next = await rpc(op === "state" && manual ? "discover" : op, op === "state" && manual ? manual : params);
     } catch (err) {
-      if (state && tick === version) { stale = true; remember(); render(); }
+      if (state && tick === version) {
+        await transition(() => { stale = true; remember(); render(); });
+      }
       throw err;
     }
     if (tick !== version) return;
-    if (builder && !next.instances.some(i => i.id === uid)) cancelCreate();
-    remember();
-    stale = false;
-    state = next;
-    uid = instance()?.id || state.instances[0]?.id;
-    render();
+    await transition(() => {
+      if (builder && !next.instances.some(i => i.id === uid)) cancelCreate(true);
+      remember();
+      stale = false;
+      state = next;
+      uid = instance()?.id || state.instances[0]?.id;
+      render();
+    });
   }
 
   const empty = (title, text, action="") => `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="actions">${action}</div></div>`;
   const activatable = s => s.stage === "ready" && !s.unknown && !s.bad;
   const status = i => `<i class="dot ${i.running?"":"off"}"></i>${i.running?"运行中":"未就绪"}`;
-  const copy = (val, label) => `<span class="copyable"><span>${esc(val)}</span>${btn("copy",icon("copy"),"muted",`aria-label="复制${label}"`)}</span>`;
+  const copy = (val, label) => `<span class="copyable"><span>${esc(val)}</span>${btn("copy",`${icon("copy")}${icon("tick")}<em class="copied-tip">已复制</em>`,"copy-btn",`data-copy="${esc(val)}" aria-label="复制${esc(label)}"`)}</span>`;
   const recheck = s => btn("recheckSite","重新检查","btn",`id="ad-check-${s.id}" data-id="${s.id}"`);
+
+  function pathCell(raw) {
+    const text = String(raw || "");
+    if (!text) return `<span class="path">—</span>`;
+    const sep = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"));
+    const prefix = sep > 0 ? text.slice(0, sep + 1) : "";
+    const leaf = sep >= 0 ? text.slice(sep + 1) : text;
+    return `<span class="path" title="${esc(text)}"><span class="path-box">${prefix ? `<span class="path-prefix">${esc(prefix)}</span>` : ""}<span class="path-leaf">${esc(leaf || text)}</span></span>${btn("copy",`${icon("copy")}${icon("tick")}<em class="copied-tip">已复制</em>`,"copy-btn",`data-copy="${esc(text)}" aria-label="复制站点目录"`)}</span>`;
+  }
+
+  function splitUrl(raw) {
+    const s = String(raw || "").trim();
+    const m = s.match(/^([a-z][a-z0-9+.-]*)(:\/\/)([^/?#]+)(.*)$/i);
+    return m ? {ok:true, scheme:m[1], sep:m[2], host:m[3], tail:m[4]} : {ok:false, raw:s};
+  }
+
+  function driftDiff(targetUrl, actualUrl) {
+    const tStr = String(targetUrl || "").trim();
+    const aStr = String(actualUrl || "").trim();
+    let expHtml, actHtml;
+    if (!aStr) {
+      expHtml = esc(tStr || "—");
+      actHtml = `<span class="diff-missing">未读取</span>`;
+    } else {
+      const tp = splitUrl(tStr), ap = splitUrl(aStr);
+      if (tp.ok && ap.ok) {
+        const seg = (a, b, cls) => a === b ? esc(a) : (a ? `<mark class="${cls}">${esc(a)}</mark>` : "");
+        expHtml = seg(tp.scheme, ap.scheme, "diff-exp") + esc(tp.sep) +
+          seg(tp.host, ap.host, "diff-exp") + seg(tp.tail, ap.tail, "diff-exp");
+        actHtml = seg(ap.scheme, tp.scheme, "diff-act") + esc(ap.sep) +
+          seg(ap.host, tp.host, "diff-act") + seg(ap.tail, tp.tail, "diff-act");
+      } else if (tStr === aStr) {
+        expHtml = esc(tStr);
+        actHtml = esc(aStr);
+      } else {
+        expHtml = `<mark class="diff-exp">${esc(tStr)}</mark>`;
+        actHtml = `<mark class="diff-act">${esc(aStr)}</mark>`;
+      }
+    }
+    return `<div class="drift-diff"><div class="drift-row"><span class="drift-k">期望地址</span><code class="drift-v">${expHtml}</code></div><div class="drift-row"><span class="drift-k">库内地址</span><code class="drift-v">${actHtml}</code></div></div>`;
+  }
 
   function local() {
     const inst = instance(), c = context();
-    if (!inst) return empty("未找到可核实的实例", "请核对项目目录、监听端口和主库权限。",
-      btn("refresh","重新探测") + btn("manual","补录实例","btn primary")) + (state.evidence || []).map(x => notice(x, true)).join("");
+    if (!inst) return `<div class="workspace">${empty("未找到可核实的实例", "请核对项目目录、监听端口和主库权限。",
+      btn("refresh","重新探测") + btn("manual","补录实例","btn primary"))}${(state.evidence || []).map(x => notice(x, true)).join("")}</div>`;
     const all = inst.sites.filter(s => s.id !== 1);
     const shown = filtered(), ready = shown.filter(activatable).length;
     const pending = shown.filter(s => s.todo), active = shown.filter(s => !s.todo);
@@ -148,7 +207,7 @@
       <div class="workspace">
       ${pending.length && !builder ? `<section class="staging" aria-label="待上线准备区">${pending.map(s=>stageRow(s,pending.length>1)).join("")}</section>` : ""}
       ${active.length ? `<div class="listing"><div class="grid heading"><span>站点域名</span><span class="db">数据库</span><span class="path">站点目录</span><span>运行检查</span><span>操作</span></div>
-        <div class="scroller" tabindex="0" aria-label="分站列表">${active.map(siteRow).join("")}</div></div>` :
+        <div class="scroller" aria-label="分站列表">${active.map(siteRow).join("")}</div></div>` :
         pending.length ? "" : empty(c.filter==="todo"?"当前没有待办":!all.length?"暂无分站":"没有匹配的站点","",all.length?btn("reset","显示全部"):"")}
       </div>`;
   }
@@ -158,12 +217,13 @@
     const folded = foldable && context().folded?.has(s.id);
     const waiting = s.stage === "waiting", ready = activatable(s);
     let body = s.stale ? `<p class="bad">${esc(s.progress)}</p>` :
-      `<div>目标地址 ${esc(s.target_url)}　库内地址 ${esc(s.actual_url||"未读取")}<p class="bad">${esc(s.progress)}</p></div>`;
+      `${driftDiff(s.target_url, s.actual_url)}<p class="bad">${esc(s.progress)}</p>`;
     if (waiting) body = `<div class="guide"><span><i>1</i> 空库 ${copy(s.db,"数据库")}</span><span><i>2</i> 目录 ${copy(s.root,"站点目录")}</span><span><i>3</i> 导完文件与 SQL 后核验</span></div>
       ${s.progress && s.progress !== "文件和 SQL 待导入。" ? `<p>${esc(s.progress)}</p>` : ""}`;
-    if (ready) body = `${icon("tick")} 地址核对一致（${esc(s.actual_url)}） · 模板 ${esc(s.template)}`;
-    const title = `<b>${esc(s.domain)}</b><span class="tag ${waiting||ready?"text":"bad"}">${s.stale?"残留待办":labels[s.stage]}</span>`;
-    return `<article class="stage ${s.stage}"><div>${foldable?btn("fold",icon(folded?"right":"down")+title,"inline",`data-id="${s.id}" aria-expanded="${!folded}"`):`<div class="inline">${title}</div>`}
+    if (ready) body = `<span class="stage-ok-line">${icon("tick")} 地址核对一致（<code>${esc(s.actual_url)}</code>） · 模板 <code>${esc(s.template)}</code></span>`;
+    const tagCls = s.stale ? "stale" : waiting ? "todo" : ready ? "good" : s.stage === "failed" ? "bad" : "warn";
+    const title = `<b>${esc(s.domain)}</b><span class="tag ${tagCls}">${s.stale?"残留待办":labels[s.stage]}</span>`;
+    return `<article class="stage ${s.stage} ${s.stale?"stale":""}"><div>${foldable?btn("fold",icon(folded?"right":"down")+title,"inline",`data-id="${s.id}" aria-expanded="${!folded}"`):`<div class="inline">${title}</div>`}
       ${waiting && !folded ? `<small>备注 ${esc(s.remark)}</small>` : ""}</div>
       <div class="progress" ${folded?"hidden":""}>${body}</div><div class="actions">${recheck(s)}
       ${s.stale && state.writable ? btn("removeStale","移除记录","btn danger-outline",`data-id="${s.id}" ${disabled(stale)}`) : ""}
@@ -191,7 +251,7 @@
     }
     const parts = [["globe",proxy,proxyTip],["database",dbState,dbTip],["folder",dir,dirTip]];
     const label = parts.filter(x => x[1] !== "ok").map(x => x[2]).join("；") || "运行检查正常：反代、数据库、目录已就绪";
-    return `<div class="telemetry" aria-label="${esc(label)}" role="group"><i class="dot ${s.bad?"fault":s.unknown?"off":""}"></i>
+    return `<div class="telemetry" aria-label="${esc(label)}" role="group"><i class="dot ${s.bad?"fault":s.unknown?"unverified":""}"></i>
       ${parts.map(([name,result,tip])=>`<span class="t-icon ${result}" data-tip="${esc(tip)}" aria-label="${esc(tip)}" tabindex="0">${icon(name)}</span>`).join("")}</div>`;
   }
 
@@ -201,8 +261,8 @@
     const cleanup = s.stale && state.writable;
     const expand = btn("expand", (repair || cleanup ? "" : open ? "收起" : "详情") + icon(open ? "up" : "down"), "inline",
       `id="ad-row-${s.id}" data-id="${s.id}" aria-label="${open?"收起":"详情"} ${esc(title||s.db)}" aria-expanded="${open}"`);
-    return `<div class="grid data ${s.bad?"problem":""} ${open?"expanded":""}" data-a="expand" data-id="${s.id}">
-      <b class="domain">${esc(title)}${s.stale?'<span class="tag bad">残留记录</span>':""}</b><span class="db">${esc(s.db)}</span><span class="path" title="${esc(s.root)}"><bdi dir="ltr">${esc(s.root)}</bdi></span>
+    return `<div class="grid data ${s.bad?"problem":""} ${s.stale?"stale":""} ${!s.bad&&s.unknown?"unverified":""} ${open?"expanded":""}" data-a="expand" data-id="${s.id}">
+      <b class="domain">${esc(title)}${s.stale?'<span class="tag stale">残留记录</span>':""}</b><span class="db">${esc(s.db)}</span>${pathCell(s.root)}
       ${telemetry(s)}<div class="operate">${repair?btn("repair",state.writable?"补建反代":"预览补建","text",`data-id="${s.id}" ${disabled(stale)}`):cleanup?btn("removeStale","移除记录","text danger",`data-id="${s.id}" ${disabled(stale)}`):""}${expand}</div>
       </div>${open?detail(s):""}`;
   }
@@ -225,20 +285,24 @@
       ${notes.length?`<p class="diagnostics">${notes.map(esc).join(" · ")}</p>`:""}</div>`;
   }
 
-  function expandSite(id, force=false) {
-    const c = context(), closing = c.open.has(id) && !force;
-    remember();
-    if (!c.open.size || c.adjusted == null || Math.abs(c.scroll - c.adjusted) > 2) c.anchor = c.scroll;
-    c.open.clear();
-    if (closing) c.scroll = c.anchor; else c.open.add(id);
-    c.adjusted = null;
-    render();
-    field("row-" + id)?.focus({preventScroll:true});
-    const d = $('[data-detail="'+id+'"]'), list = $(".scroller");
-    if (!d || !list) return;
-    const box = list.getBoundingClientRect(), top = d.previousElementSibling.getBoundingClientRect().top;
-    list.scrollTop += Math.min(top - box.top, Math.max(0, d.getBoundingClientRect().bottom - box.bottom));
-    c.adjusted = c.scroll = list.scrollTop;
+  async function expandSite(id, force=false) {
+    await transition(() => {
+      const c = context(), closing = c.open.has(id) && !force;
+      remember();
+      if (!c.open.size || c.adjusted == null || Math.abs(c.scroll - c.adjusted) > 2) c.anchor = c.scroll;
+      c.open.clear();
+      if (closing) c.scroll = c.anchor; else c.open.add(id);
+      c.adjusted = null;
+      render();
+      field("row-" + id)?.focus({preventScroll:true});
+      const d = $('[data-detail="'+id+'"]'), list = scrollBox();
+      if (!d || !list) return;
+      const box = list.getBoundingClientRect();
+      const headH = $(".grid.heading", list)?.offsetHeight || 0;
+      const top = d.previousElementSibling.getBoundingClientRect().top;
+      list.scrollTop += Math.min(top - (box.top + headH), Math.max(0, d.getBoundingClientRect().bottom - box.bottom));
+      c.adjusted = c.scroll = list.scrollTop;
+    });
   }
 
   const manifest = (heads, rows) => `<div class="manifest"><table><thead><tr>${heads.map(x=>`<th>${x}</th>`).join("")}</tr></thead>
@@ -248,7 +312,8 @@
     const focus = document.activeElement, restore = focus && wrap.contains(focus) && focus.id, pos = restore && focus.selectionStart;
     wrap.innerHTML = local();
     if (builder && $(".workspace")) $(".workspace").prepend(builder.panel);
-    if ($(".scroller")) $(".scroller").scrollTop = context().scroll;
+    const box = scrollBox();
+    if (box) box.scrollTop = context().scroll;
     if (restore && $("#" + restore)) {
       const fresh = $("#" + restore);
       fresh.focus({preventScroll:true});
@@ -261,7 +326,7 @@
     const i = instance(), count = i.sites.filter(s => s.id !== 1 && !s.todo && s.proxy_id).length;
     const phases = {pending:"待导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", cleaned:"已清理", failed:"未完成"};
     const entries = (state.audit || []).map(r => `<li><time>${t(r.ts)}</time><div><b>${esc(stepText[r.step])}</b>　${esc(r.domain||"#"+r.site)}
-      <p>${esc(r.detail)}</p></div><span class="tag ${r.phase==="pending"?"text":r.phase==="failed"?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
+      <p>${esc(r.detail)}</p></div><span class="tag ${r.phase==="pending"?"todo":r.phase==="failed"?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
     const primary = i.sites.find(s => s.id === 1);
     root.insertAdjacentHTML("beforeend", `<div class="scrim" data-a="dismiss"></div>
       <aside class="ad-drawer" role="dialog" aria-modal="true" aria-labelledby="ad-host-title">
@@ -274,7 +339,7 @@
       <dt>默认主站</dt><dd>${i.host_only||!i.default_domain?"仅作为多站宿主运行（未绑定独立域名）":esc(i.default_domain)}
       ${primary?.issues?.length?notice(primary.issues.join("、"),true):""}</dd></dl>
       ${state.evidence?.length?`<section class="evidence"><h3>探测说明</h3>${state.evidence.map(x=>`<p>${esc(x)}</p>`).join("")}</section>`:""}
-      ${btn("manual","补录实例","text",disabled(builder))}
+      ${btn("manual","补录实例","btn text",disabled(builder))}
       <h2 class="recent">最近操作记录</h2><ol>${entries}</ol>${entries?"":"暂无操作记录"}</aside>`);
     wrap.inert = true;
     $(".ad-drawer button").focus();
@@ -302,14 +367,17 @@
   const createNote = () => state.writable ? "创建空库、目录与反代，上传文件并导入 SQL 后启用" :
     "仅预览 · 全机占用未核实　" + (state.notice || "当前为只读模式");
 
-  function cancelCreate() {
+  async function cancelCreate(silent=false) {
     clearTimeout(builder?.timer);
     builder = null;
-    render();
-    $('[data-a="create"]')?.focus({preventScroll:true});
+    if (silent) return;
+    await transition(() => {
+      render();
+      $('[data-a="create"]')?.focus({preventScroll:true});
+    });
   }
 
-  function createForm() {
+  async function createForm() {
     if (builder) return cancelCreate();
     remember();
     const panel = document.createElement("section");
@@ -319,8 +387,10 @@
       <div id="ad-preview"></div><div class="actions"><span id="ad-action-note" role="status">${esc(createNote())}</span>
       ${btn("cancelCreate","取消")}${state.writable?btn("submitCreate","创建 0 个分站","btn primary","disabled"):""}</div>`;
     builder = {panel, seq:0, edits:new Map(), domains:[], lines:[], rows:[], ready:false};
-    render();
-    field("domains").focus();
+    await transition(() => {
+      render();
+      field("domains").focus();
+    });
   }
 
   function queuePlan(linesChanged, delay=300) {
@@ -427,11 +497,11 @@
     if (!s) return;
     const title = siteTitle(s), label = s.name && s.name !== title ? `${title}（${s.name}）` : title;
     const safety = s.todo
-      ? "宝塔面板中已无该站点与数据库。确认后移除此条待办记录，不删除磁盘现有文件。"
-      : "宝塔面板中已无该站点与数据库。确认后直接从 AnqiCMS 主库 websites 表删除此记录（不重启实例，不删除磁盘文件）。";
+      ? "宝塔面板中已无该站点与数据库。确认后仅移除此条待办记录，不重启实例，不删除磁盘现有文件。"
+      : "宝塔面板中已无该站点与数据库。确认后直接从 AnqiCMS 主库 websites 表删除此残留记录（不重启运行中 Go 实例，不删除磁盘文件）。";
     modal(
       s.todo ? "移除失效待办记录" : "移除主库残留记录",
-      manifest(["站点标识","数据库","站点目录"], [[`<b class="nowrap">${esc(label)}</b>`, `<span class="nowrap mono">${esc(s.db||"—")}</span>`, `<span class="mono">${esc(s.root||"—")}</span>`]]) + notice(safety),
+      manifest(["站点标识","数据库","站点目录"], [[`<b class="nowrap">${esc(label)}</b>`, `<span class="nowrap mono">${esc(s.db||"—")}</span>`, `<span class="mono">${esc(s.root||"—")}</span>`]]) + notice(safety, true),
       "确认移除",
       async () => {
         await rpc("remove_stale", {uid, site:id, confirmed:true});
@@ -440,7 +510,8 @@
         close();
         await refresh();
         toast("已移除残留记录");
-      }
+      },
+      {danger: true}
     );
   }
 
@@ -473,11 +544,11 @@
     const items = rows.map(r => {
       const ok = activatable(r);
       return `<label class="ad-review"><input type="checkbox" class="ad-activate" checked value="${r.id}">
-        <span><b>${esc(r.domain)}</b>　${esc(r.db)}<br><small>${esc(r.root)}</small>
-        ${ok ? `<br>${esc(r.target_url)}` : `<br>目标地址　${esc(r.target_url)}<br>库内地址　${esc(r.actual_url||"未读取")}`}</span>
+        <span><b>${esc(r.domain)}</b>　<span class="mono">${esc(r.db)}</span><br><small class="mono">${esc(r.root)}</small>
+        ${ok ? `<br><code class="mono">${esc(r.target_url)}</code>` : driftDiff(r.target_url, r.actual_url)}</span>
         <span class="${ok?"good":"bad"}">${ok?"已核对":esc(r.progress||"检查未通过")}</span></label>`;
     });
-    modal("核对启用清单", items.join("") + notice("将写入主库并刷新 :" + inst.port + " 实例，涉及 " + neighbors + " 个在用站点；重启失败将自动回退登记。"),
+    modal("核对启用清单", items.join("") + blastNotice(inst.port, neighbors),
       "启用", async () => {
         const sel = chosen();
         let result;
@@ -503,15 +574,40 @@
     switch (action) {
       case "close": return close();
       case "confirm": return modalAction?.();
-      case "filter": c.filter = id; c.open.clear(); c.scroll = 0; return render();
-      case "reset": c.filter = "all"; c.open.clear(); c.query = ""; c.scroll = 0; return render();
+      case "filter": return transition(() => { c.filter = id; c.open.clear(); c.scroll = 0; render(); });
+      case "reset": return transition(() => { c.filter = "all"; c.open.clear(); c.query = ""; c.scroll = 0; render(); });
       case "expand": return expandSite(id);
       case "copy": {
-        const text = trigger.previousElementSibling.textContent;
-        try { await navigator.clipboard.writeText(text); toast("已复制"); }
-        catch {
-          const range = document.createRange(); range.selectNodeContents(trigger.previousElementSibling);
-          const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        const text = trigger.dataset.copy ?? trigger.previousElementSibling?.textContent ?? "";
+        let copied = false;
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            copied = true;
+          }
+        } catch {}
+        if (!copied) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+          (dialog.open ? dialog : root).appendChild(ta);
+          ta.select();
+          try { copied = document.execCommand("copy"); } catch {}
+          ta.remove();
+        }
+        if (copied) {
+          clearTimeout(copyTimers.get(trigger));
+          trigger.dataset.copied = "1";
+          copyTimers.set(trigger, setTimeout(() => {
+            if (trigger.isConnected) delete trigger.dataset.copied;
+          }, 1400));
+        } else {
+          const target = trigger.previousElementSibling;
+          if (target) {
+            const range = document.createRange(); range.selectNodeContents(target);
+            const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+          }
           toast("复制受限，请手动复制");
         }
         return;
@@ -520,7 +616,7 @@
         const site = instance().sites.find(s => s.id === id);
         if (state.writable && site?.todo) await refresh("recheck_site", {uid, site:id});
         else await refresh();
-        if (!site?.todo && filtered().some(s => s.id === id)) expandSite(id, true);
+        if (!site?.todo && filtered().some(s => s.id === id)) await expandSite(id, true);
         return;
       }
       case "refresh": await refresh(); return toast("已刷新");
@@ -529,10 +625,12 @@
       case "cancelCreate": return cancelCreate();
       case "submitCreate": return submitPlan(builder.ready ? builder.rows : null);
       case "fold":
-        remember();
-        if (!c.folded) c.folded = new Set();
-        if (c.folded.has(id)) c.folded.delete(id); else c.folded.add(id);
-        return render();
+        return transition(() => {
+          remember();
+          if (!c.folded) c.folded = new Set();
+          if (c.folded.has(id)) c.folded.delete(id); else c.folded.add(id);
+          render();
+        });
       case "create": return createForm();
       case "repair": return repairPreview(id);
       case "removeStale": return confirmRemoveStale(id);
@@ -566,8 +664,15 @@
   }
 
   root.addEventListener("click", e => {
+    const tip = e.target.closest(".t-icon");
+    if (tip) {
+      e.stopPropagation();
+      tip.focus({preventScroll:true});
+      return;
+    }
     const el = e.target.closest("[data-a]");
     if (!el || el.disabled) return;
+    if (el.classList.contains("data") && window.getSelection()?.toString().trim()) return;
     const raw = el.dataset.id, id = raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : raw;
     guarded(() => perform(el.dataset.a, id, el));
   });
@@ -583,8 +688,16 @@
       builder.edits.set(dom, edits);
       return queuePlan(false);
     }
-    if (el === field("query")) {
+    if (el === field("query") && !e.isComposing) {
       context().query = el.value;
+      context().scroll = 0;
+      render();
+    }
+  });
+
+  root.addEventListener("compositionend", e => {
+    if (e.target === field("query")) {
+      context().query = e.target.value;
       context().scroll = 0;
       render();
     }
@@ -593,7 +706,7 @@
   root.addEventListener("change", e => {
     if (e.target === field("instance")) {
       if (busy || builder) { e.target.value = uid; return; }
-      remember(); uid = e.target.value; render();
+      transition(() => { remember(); uid = e.target.value; render(); });
     }
   });
 
@@ -602,6 +715,7 @@
     csrf = session.csrf;
     if (session.version) root.dataset.backendVersion = session.version;
     await refresh();
+    booted = true;
     let returnTimer;
     const onReturn = () => {
       clearTimeout(returnTimer);
@@ -618,9 +732,14 @@
             const order = new Map(instance().sites.map((s, i) => [s.id, i]));
             sites.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
           }
-          remember(); stale = false; state = next; render();
+          await transition(() => {
+            if (!idle() || current !== uid || tick !== version) return;
+            remember(); stale = false; state = next; render();
+          });
         } catch {
-          if (idle() && current === uid && tick === version) { remember(); stale = true; render(); }
+          if (idle() && current === uid && tick === version) {
+            await transition(() => { remember(); stale = true; render(); });
+          }
         }
       }, 160);
     };
