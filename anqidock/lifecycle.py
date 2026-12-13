@@ -5,8 +5,12 @@ from pathlib import Path
 import shutil
 import sys
 
-from dockcore.guard import Denied, require
-from dockcore.state import StateStore
+if __package__:
+    from .dockcore.guard import Denied, require
+    from .dockcore.state import StateStore
+else:
+    from dockcore.guard import Denied, require
+    from dockcore.state import StateStore
 
 
 def lifecycle(action, panel):
