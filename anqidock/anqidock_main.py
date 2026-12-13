@@ -99,8 +99,6 @@ def _management(request, session):
 def _dispatch(op, data, service=None):
     svc = service if service is not None else _get_service()
     now = int(time.time())
-    if op == "export":
-        return svc.store.export(data["format"])
 
     if not svc.writable:
         notice = svc.runtime.missing_reason or READONLY_NOTICE
@@ -129,7 +127,7 @@ def _dispatch(op, data, service=None):
                 "notice": "仅核对本批与已发现的登记 · 全机占用未核实",
             }
         disc = svc.discover(data.get("path"), data.get("port")) if op == "discover" else svc.discover()
-        return dict(base, **reconcile.catalog(disc, now))
+        return dict(base, audit=svc.store.recent_audit(), **reconcile.catalog(disc, now))
 
     require(
         op in ("state", "poll", "discover", "plan", "apply", "recheck_site", "review_activation", "activate"),
@@ -140,7 +138,7 @@ def _dispatch(op, data, service=None):
         return base
     if op == "recheck_site":
         svc.recheck(data["uid"], number(data["site"], 2, 2**32 - 1))
-        return dict(base, **reconcile.catalog(svc.discover(), now))
+        return dict(base, audit=svc.store.recent_audit(), **reconcile.catalog(svc.discover(), now))
     if op == "apply":
         return svc.execute_plan(data)
     if op == "review_activation":
@@ -169,7 +167,7 @@ def _dispatch(op, data, service=None):
                 svc.store.remember_manual(inst["id"], data["path"], inst["port"])
     else:
         disc = svc.discover()
-    return dict(base, **reconcile.catalog(disc, now))
+    return dict(base, audit=svc.store.recent_audit(), **reconcile.catalog(disc, now))
 
 
 class anqidock_main(object):

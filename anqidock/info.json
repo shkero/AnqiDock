@@ -2,7 +2,7 @@
   "name": "anqidock",
   "title": "AnqiDock · AnqiCMS 分站管理",
   "ps": "巡检 AnqiCMS 分站，创建空库与停用反代，只读核对手工导入结果并启用或补建反代。",
-  "versions": "0.4.0",
+  "versions": "0.4.1",
   "checks": "/www/server/panel/plugin/anqidock/anqidock_main.py",
   "author": "AnqiDock",
   "home": "https://www.anqicms.com/"

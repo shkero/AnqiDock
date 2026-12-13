@@ -334,6 +334,9 @@ class StatefulIntegrationTests(unittest.TestCase):
                 # Deferred registration guarantee: main DB `websites` NOT written during prepare,
                 # and `state.json` contains ZERO passwords!
                 self.assertEqual(len(h.websites), 1)
+                self.assertEqual(h.databases[-1]["ps"], "beta.cn")
+                self.assertEqual(h.sites[-1]["ps"], "beta.cn")
+                self.assertEqual(svc.store.recent_audit()[0]["detail"], "空库 beta_cn · 暂停态反代")
                 state_raw = svc.store.path.read_text("utf-8")
                 for db in h.databases:
                     if db["name"] != "anqi_main":
@@ -380,6 +383,31 @@ class StatefulIntegrationTests(unittest.TestCase):
             second = svc.execute_plan({"uid": uid, "rows": rows, "hash": plan["hash"], "confirmed": True})
             self.assertIn("id", second[0])
             self.assertNotIn("error", second[0])
+            pending = svc.store.find_pending(uid, second[0]["id"])
+            self.assertTrue(pending["db_created"])
+            self.assertEqual(pending["proxy_id"], h.sites[-1]["id"])
+            self.assertEqual(h.sites[-1]["ps"], dom)
+            self.assertEqual(h.databases[-1]["ps"], dom)
+            self.assertEqual(len([d for d in h.databases if d["name"] == rows[0]["db"]]), 1)
+
+        # Matching names and clean remarks cannot override a previously recorded DB identity.
+        h.databases[-1]["id"] += 1000
+        replaced = svc.discover()["instances"][0]["sites"][-1]
+        self.assertEqual(replaced["stage"], "incomplete")
+        self.assertIn("编号已变化", replaced["progress"])
+        with self.assertRaises(Denied):
+            svc.execute_plan({"uid": uid, "rows": rows, "hash": plan["hash"], "confirmed": True})
+
+        for kind in ("db", "proxy"):
+            name = kind + ".demo.cn"
+            plan = svc.issue_prepare_plan(uid, preview([{"url": name, "dir": "custom_" + kind}], svc.inventory()))
+            if kind == "db":
+                svc.runtime.add_database(plan["rows"][0]["db"], "private", name)
+            else:
+                svc.runtime.create_proxy([name], "http://127.0.0.1:8001", name, name)
+            with self.assertRaises(Denied):
+                svc.execute_plan({"id": plan["id"], "hash": plan["hash"], "confirmed": True})
+            self.assertFalse(any(p["domain"] == name for p in svc.store.pending_for(uid)))
 
         # Pre-existing unowned DB / directory must NEVER be claimed!
         (h.wwwroot / "existing.demo.cn").mkdir(parents=True)

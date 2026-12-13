@@ -189,6 +189,7 @@ class BaotaContractTests(unittest.TestCase):
                     self.assertEqual(by_id[3]["checks"], ["ok", "ok", "ok", "ok"])
 
     def test_capability_detection_10_0_2_vs_13_2_0_write_calls(self):
+        remarks = []
         calls_13 = []
         calls_10 = []
 
@@ -198,10 +199,12 @@ class BaotaContractTests(unittest.TestCase):
 
         class _Db(object):
             def AddDatabase(self, get):
+                remarks.append(get.ps)
                 return {"status": True, "sid": get.get("sid/d", -1)}
 
         class _Proxy13(object):
             def create(self, get):
+                remarks.append(get.remark)
                 return {"status": True}
 
             def set_site_stop(self, get):
@@ -239,6 +242,9 @@ class BaotaContractTests(unittest.TestCase):
             public_mod=_Pub(), pymysql_mod=object(), database_cls=_Db, proxy_cls=_Proxy13, go_cls=_Go10
         )
         self.assertTrue(rt13.available)
+        rt13.add_database("abc_com", "dummy", "abc.com")
+        rt13.create_proxy(["abc.com", "www.abc.com"], "http://127.0.0.1:8001", "www.abc.com", "abc.com")
+        self.assertEqual(remarks, ["abc.com", "abc.com"])
         rt13.set_proxy_status(15, "alpha.example.cn", False)
         rt13.set_proxy_status(15, "alpha.example.cn", True)
         self.assertEqual(calls_13, [("alpha.example.cn", 0), ("alpha.example.cn", 1)])

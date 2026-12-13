@@ -126,6 +126,7 @@ def normalize(item):
     directory = folder(item.get("dir", name))
     return dict(
         domain=domain,
+        remark=name,
         scheme=scheme,
         hosts=hosts,
         proxy_host=domain,

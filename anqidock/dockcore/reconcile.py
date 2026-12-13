@@ -5,6 +5,7 @@ All inputs and outputs are plain Python dicts/lists/primitives.
 Compatible with Python 3.7 through Python 3.13+.
 """
 
+import os
 from urllib.parse import urlsplit
 
 from .guard import Denied, digest, require
@@ -354,6 +355,16 @@ def reconcile_proxy(site_id, domain, cms_hosts, instance_port, panel_go_site, pa
     }
 
 
+def _remark(domain, root, *sources):
+    for source in sources:
+        value = str(source or "").strip()
+        if value.startswith("AnqiDock:"):
+            value = value[len("AnqiDock:"):].strip()
+        if value:
+            return value
+    return os.path.basename((root or "").rstrip("/")) or (domain[4:] if domain.startswith("www.") else domain)
+
+
 def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info):
     """Pure state derivation for a deferred-registration prepared subsite."""
     sid = int(pending["id"])
@@ -367,6 +378,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
     site = {
         "id": sid,
         "domain": domain,
+        "remark": _remark(domain, root_path, pending.get("remark")),
         "hosts": hosts,
         "root": root_path,
         "scheme": scheme,
@@ -410,6 +422,9 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
     if len(db_rows) != 1 or str(db_rows[0].get("username") or "").strip().lower() != db_name.lower():
         site["db_registered"] = "bad"
         return finish("incomplete", "宝塔数据库登记或同名账号缺失，请核对资源。", 1, "bad")
+
+    if pending.get("db_id") not in (None, db_rows[0].get("id")):
+        return finish("incomplete", "预留数据库编号已变化，请核对资源。", 1, "bad")
 
     proxies = [
         p for p in (panel_snap.get("proxies") or [])
@@ -589,6 +604,7 @@ def reconcile_instance(
         external_storage = False
         panel_db_id = None
 
+        matches = []
         if panel_snap.get("databases_state") != "ok":
             db_registered = "unknown"
         else:
@@ -597,7 +613,12 @@ def reconcile_instance(
             if len(matches) == 1:
                 panel_db_id = matches[0].get("id")
 
-        if sub.get("state") == "unknown":
+        host_only = sid == 1 and not str(sub.get("base_url") or "").strip()
+        if host_only:
+            # The websites query already proved main DB connectivity.
+            issues = []
+            checks = ["ok", main_db["state"], "ok", "ok"]
+        elif sub.get("state") == "unknown":
             checks[1] = "unknown"
             any_unknown_db = True
             issues.append(sub.get("error") or "子库无法连接或无读取权限")
@@ -614,12 +635,8 @@ def reconcile_instance(
             raw_base = str(sub.get("base_url") or "").strip()
             parsed_base = parse_base_url(raw_base)
             if not parsed_base["ok"]:
-                if sid == 1 and not raw_base:
-                    domain = "127.0.0.1"
-                    scheme = "http"
-                else:
-                    checks[1] = "bad"
-                    issues.append("子库 settings.system.base_url 无效")
+                checks[1] = "bad"
+                issues.append("子库 settings.system.base_url 无效")
             else:
                 domain = parsed_base["host"]
                 scheme = parsed_base["scheme"]
@@ -643,7 +660,7 @@ def reconcile_instance(
         # 2. Reverse proxy
         p_res = reconcile_proxy(
             site_id=sid,
-            domain=domain,
+            domain="127.0.0.1" if host_only else domain,
             cms_hosts=cms_hosts,
             instance_port=port,
             panel_go_site=panel_go,
@@ -671,7 +688,7 @@ def reconcile_instance(
             issues.append(d_info.get("error") or "站点目录缺失或路径异常")
         elif shared_root and sid != 1:
             checks[3] = "bad"
-        else:
+        elif not host_only:
             if not d_info.get("has_public_dir") or not d_info.get("has_template_dir"):
                 checks[3] = "bad"
                 issues.append("站点目录缺少 template/ 或 public/")
@@ -704,8 +721,13 @@ def reconcile_instance(
             or d_info.get("invalid")
         )
 
+        proxy_ps = next((p.get("ps") for p in panel_snap.get("proxies", [])
+                         if proxy_id is not None and p.get("id") == proxy_id), "")
+        db_ps = matches[0].get("ps") if len(matches) == 1 else ""
         sites.append({
             "id": sid,
+            "remark": _remark(domain, root_path, proxy_ps, db_ps),
+            "host_only": host_only,
             "domain": domain,
             "db": db_name,
             "db_user": db_user,
@@ -810,6 +832,10 @@ def catalog(discovery, now):
     instances = []
     for raw in discovery.get("instances") or []:
         inst = {k: raw[k] for k in ("id", "name", "port", "running")}
+        primary = next((s for s in raw.get("sites") or [] if s["id"] == 1), {})
+        inst.update(path=raw.get("path", ""), main_db=raw.get("main_db", ""),
+                    default_domain=primary.get("domain") or "",
+                    host_only=bool(primary.get("host_only", not primary.get("domain"))))
         inst["db_status"] = raw.get("db_status", "ok")
         sites = []
         for record in raw.get("sites") or []:
@@ -818,6 +844,8 @@ def catalog(discovery, now):
                 for k in (
                     "id",
                     "domain",
+                    "remark",
+                    "host_only",
                     "db",
                     "checks",
                     "proxy_host",

@@ -25,6 +25,12 @@ class DomainTests(unittest.TestCase):
                 self.assertEqual(got["dir"], exp_dir)
                 self.assertEqual(got["db"], exp_db)
 
+    def test_remark_independent_of_directory_override(self):
+        for url, expected in (("abc.com", "abc.com"), ("www.abc.com", "abc.com"), ("ts.abc.com", "ts.abc.com")):
+            row = preview([{"url": url, "dir": "custom"}], {})[0]
+            self.assertEqual(row["remark"], expected)
+            self.assertEqual(row["dir"], "custom")
+
     def test_batch_conflicts_and_overrides(self):
         rows = preview(
             ["example.com", "WWW.example.com", "b.cn", "c.cn", "a" * 33 + ".com", "a" * 34 + ".cn"],

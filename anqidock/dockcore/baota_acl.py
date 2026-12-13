@@ -1122,13 +1122,13 @@ class PanelService(object):
             if main_db["state"] == "ok":
                 for row in main_db["rows"]:
                     sid = row["id"]
-                    r_dir = meta["path"] if (sid == 1 and not row["root"]) else row["root"]
-                    row["root"] = r_dir
-                    dir_infos[sid] = self._inspect_dir(r_dir, roots_real)
                     if row["mysql_valid"] and row["db"]:
                         sub_dbs[sid] = self._query_subsite_readonly(row["site_mysql"])
                     else:
                         sub_dbs[sid] = {"state": "bad", "error": "主库子站连接配置无效"}
+                    if sid == 1 and (not row["root"] or not str(sub_dbs[sid].get("base_url") or "").strip()):
+                        row["root"] = meta["path"]
+                    dir_infos[sid] = self._inspect_dir(row["root"], roots_real)
 
             pending_bundle = []
             for p_item in self.store.pending_for(meta["id"]):
@@ -1182,13 +1182,22 @@ class PanelService(object):
             p for p in self.store.pending_for(exclude_pending_uid)
             if exclude_pending_uid and reconcile.canon_host(p.get("domain")) in excluded_doms
         ]
-        owned_tags = {"AnqiDock:" + p["domain"] for p in owned_pending}
+
+        def owned(resource, pending, id_key):
+            domain = pending["domain"]
+            expected = pending.get(id_key)
+            return (expected is None or resource.get("id") == expected) and resource.get("ps") in (
+                pending.get("remark") or domain, domain, "AnqiDock:" + domain,
+            )
+
         owned_dirs = {p["dir"].casefold() for p in owned_pending if p.get("dir")}
-        owned_dbs = {p["db"].casefold() for p in owned_pending if p.get("db")}
 
         for group in ("go_projects", "proxies", "other_sites"):
             for s in snap.get(group) or []:
-                if group == "proxies" and s.get("ps") in owned_tags:
+                if group == "proxies" and any(
+                    owned(s, p, "proxy_id") and set(s.get("domains") or []) == set(p["hosts"])
+                    for p in owned_pending
+                ):
                     continue
                 for h in s.get("domains") or []:
                     nh = reconcile.canon_host(h)
@@ -1197,15 +1206,14 @@ class PanelService(object):
                 spath = _strip_trail(s.get("path") or "")
                 if spath:
                     leaf = os.path.basename(spath).casefold()
-                    if leaf not in owned_dirs:
-                        roots.add(spath.casefold())
-                        if leaf:
-                            roots.add((DEFAULT_WWWROOT + "/" + leaf).casefold())
+                    roots.add(spath.casefold())
+                    if leaf:
+                        roots.add((DEFAULT_WWWROOT + "/" + leaf).casefold())
 
         for d in snap.get("databases") or []:
             dn = str(d.get("name") or "").strip().casefold()
             un = str(d.get("username") or "").strip().casefold()
-            if dn in owned_dbs and str(d.get("ps") or "") in owned_tags:
+            if any(dn == un == p["db"].casefold() and owned(d, p, "db_id") for p in owned_pending):
                 continue
             if dn:
                 dbs.add(dn)
@@ -1338,7 +1346,8 @@ class PanelService(object):
         hosts = list(row["hosts"])
         scheme = row["scheme"]
         phys_root = self._physical_root(dir_name)
-        tag = "AnqiDock:" + domain
+        remark = domains.normalize(domain)["remark"]
+        tags = (remark, domain, "AnqiDock:" + domain)
 
         existing_pending = next(
             (p for p in self.store.pending_for(uid) if p.get("domain") == domain),
@@ -1354,7 +1363,9 @@ class PanelService(object):
             )
             pending = existing_pending
         else:
+            require(not os.path.lexists(phys_root), "网站目录已被占用")
             pending = self.store.upsert_pending({
+                "remark": remark,
                 "uid": uid,
                 "domain": domain,
                 "scheme": scheme,
@@ -1385,15 +1396,16 @@ class PanelService(object):
             None,
         )
         if db_match is None:
+            require(not pending.get("db_created"), "已建数据库缺失，请核对资源")
             pwd_val = generate_password()
-            self.runtime.add_database(db_name, pwd_val, tag)
+            self.runtime.add_database(db_name, pwd_val, remark)
             snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
             db_match = next(
                 (d for d in snap["databases"] if str(d.get("name") or "").strip().lower() == db_name.lower()),
                 None,
             )
         else:
-            require(str(db_match.get("ps") or "") == tag, "数据库已被非本任务资源占用")
+            require(existing_pending and db_match.get("ps") in tags, "数据库已被非本任务资源占用")
             pwd_val = self.runtime.get_db_password(db_name)
             require(bool(pwd_val), "无法回读已建数据库凭据")
 
@@ -1401,6 +1413,9 @@ class PanelService(object):
             db_match is not None and str(db_match.get("username") or "").strip().lower() == db_name.lower(),
             "未能确认宝塔数据库与同名账号",
         )
+        require(pending.get("db_id") in (None, db_match.get("id")), "数据库编号已变化")
+        pending.update(remark=remark, db_created=True, db_id=db_match.get("id"))
+        self.store.upsert_pending(pending)
         sub_check = self._query_subsite_readonly({
             "database": db_name,
             "user": db_name,
@@ -1420,10 +1435,11 @@ class PanelService(object):
         require(len(p_matches) <= 1, "域名命中多个反代项目")
         proxy = p_matches[0] if p_matches else None
         if proxy is None:
+            require(not pending.get("proxy_id"), "已建反代缺失，请核对资源")
             ordered = list(hosts)
             if dir_name in ordered:
                 ordered = [dir_name] + [h for h in ordered if h != dir_name]
-            self.runtime.create_proxy(ordered, "http://127.0.0.1:" + str(meta["port"]), domain, tag)
+            self.runtime.create_proxy(ordered, "http://127.0.0.1:" + str(meta["port"]), domain, remark)
             snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
             p_matches = [
                 p for p in snap["proxies"]
@@ -1432,12 +1448,15 @@ class PanelService(object):
             require(len(p_matches) == 1, "创建反代后未能唯一确认项目")
             proxy = p_matches[0]
         else:
-            require(proxy.get("ps") == tag, "域名已被既有宝塔反代占用")
+            require(existing_pending and proxy.get("ps") in tags, "域名已被既有宝塔反代占用")
 
         require(
             reconcile.proxy_rules_match(proxy, hosts, meta["port"], domain),
             "反代规则与期望配置不一致",
         )
+        require(pending.get("proxy_id") in (None, proxy["id"]), "反代编号已变化")
+        pending["proxy_id"] = proxy["id"]
+        self.store.upsert_pending(pending)
         if proxy.get("enabled", True):
             self.runtime.set_proxy_status(proxy["id"], proxy["name"], False)
             snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
@@ -1445,9 +1464,8 @@ class PanelService(object):
             require(proxy is not None and not proxy.get("enabled", True), "反代停用状态回读失败")
 
         self._clean_stubs(phys_root)
-        pending["proxy_id"] = proxy["id"]
-        pending = self.store.upsert_pending(pending)
-        self.store.audit("prepare", uid, pending["id"], "verified", domain)
+        self.store.audit("prepare", uid, pending["id"], "pending", domain=domain,
+                         detail="空库 " + db_name + " · 暂停态反代")
         return {"id": pending["id"], "domain": domain, "proxy_id": proxy["id"]}
 
     def execute_plan(self, data):
@@ -1482,11 +1500,11 @@ class PanelService(object):
             require(not any(r.get("errors") for r in rechecked), "资源已被占用，请重新核对")
 
             results = []
-            for row in rows:
+            for row in rechecked:
                 try:
                     results.append(self._ensure_single_prepared(uid, meta, row))
                 except (Denied, OSError) as exc:
-                    self.store.audit("prepare", uid, 0, "failed", row.get("domain", ""))
+                    self.store.audit("prepare", uid, 0, "failed", domain=row.get("domain", ""))
                     results.append({
                         "domain": row.get("domain", ""),
                         "error": str(exc) if isinstance(exc, Denied) else "资源未建齐，请核对后重试",
@@ -1514,7 +1532,7 @@ class PanelService(object):
             hosts,
             "http://127.0.0.1:" + str(meta["port"]),
             fresh_row["domain"],
-            "AnqiDock:" + fresh_row["domain"],
+            domains.normalize(fresh_row["domain"])["remark"],
         )
         snap_after = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
         target_set = {reconcile.canon_host(h) for h in fresh_row["hosts"]}
@@ -1532,7 +1550,8 @@ class PanelService(object):
             except Exception:
                 pass
             raise
-        self.store.audit("repair", uid, sid, "verified", fresh_row["domain"])
+        self.store.audit("repair", uid, sid, "repaired", domain=fresh_row["domain"],
+                         detail="恢复 :" + str(meta["port"]) + " 宝塔原生反代")
         return {"id": sid, "proxy_id": proxy["id"], "domain": fresh_row["domain"]}
 
     def recheck(self, uid, sid):
@@ -1812,7 +1831,7 @@ class PanelService(object):
             # Pre-sample healthy existing sites (primary #1 + up to 1 active subsite) before mutation
             sample_ids = []
             for s in inst_now["sites"]:
-                if not s.get("stage") and s["checks"] == ["ok", "ok", "ok", "ok"]:
+                if not s.get("host_only") and not s.get("stage") and s["checks"] == ["ok", "ok", "ok", "ok"]:
                     if s["id"] == 1 or len(sample_ids) < 2:
                         try:
                             self._verify_site_http(meta, s["id"], check_gateway=(s["proxy_id"] is not None))
@@ -1841,8 +1860,9 @@ class PanelService(object):
                 for n_id in sample_ids:
                     self._verify_site_http(meta, n_id, check_gateway=False)
             except Exception:
-                for _, wid, _, _, _ in staged:
+                for sid, wid, pending, _, _ in staged:
                     self._delete_website_row(meta, wid)
+                    self.store.audit("rollback", uid, sid, "rolled_back", domain=pending["domain"])
                 if staged:
                     try:
                         self._restart_and_wait(meta)
@@ -1882,7 +1902,7 @@ class PanelService(object):
                     for n_id in sample_ids:
                         self._verify_site_http(meta, n_id, check_gateway=False)
                     self.store.remove_pending(uid, sid)
-                    self.store.audit("activate", uid, wid, "verified", pending["domain"])
+                    self.store.audit("activate", uid, wid, "enabled", domain=pending["domain"])
                     enabled_ids.append(sid)
                 except Exception:
                     if proxy_opened:
@@ -1894,7 +1914,7 @@ class PanelService(object):
                     need_cleanup_restart = True
                     pending["failed"] = True
                     self.store.upsert_pending(pending)
-                    self.store.audit("activate", uid, sid, "failed", pending["domain"])
+                    self.store.audit("rollback", uid, sid, "rolled_back", domain=pending["domain"])
                     failed_ids.append(sid)
 
             if need_cleanup_restart:

@@ -66,10 +66,28 @@ class PanelControllerTests(unittest.TestCase):
         self.assertFalse(self.call()["ok"])
         self.request.headers["Origin"] = "https://panel.example.org"
 
-        for blocked_op in ("apply", "review_activation", "activate", "recheck_site", "unknown_op"):
+        for blocked_op in ("export", "apply", "review_activation", "activate", "recheck_site", "unknown_op"):
             self.request.form = {"op": blocked_op}
             res = self.call()
             self.assertFalse(res["ok"])
+
+    def test_recent_audit_is_bounded_and_sanitized(self):
+        store = self.ro_service.store
+        for n in range(21):
+            store.audit("activate", "u", n, "verified", summary="password=secret",
+                        domain="www.abc.com", detail="token=secret")
+        for op in ("state", "discover"):
+            events = plugin._dispatch(op, {}, service=self.ro_service)["audit"]
+            self.assertEqual(len(events), 20)
+            self.assertEqual(events[0]["site"], 20)
+            self.assertEqual(events[0]["phase"], "enabled")
+            self.assertIn("写入主库", events[0]["detail"])
+            self.assertNotIn("secret", store.path.read_text("utf-8"))
+        doc = store._load()
+        doc["audit"] = [{"step": "repair", "phase": "verified", "evidence": "legacy", "site": 1}]
+        store._save(doc)
+        self.assertEqual(store.recent_audit()[0]["phase"], "repaired")
+        self.assertNotIn("legacy", str(store.recent_audit()))
 
     def test_preview_inventory_cache_and_failure_sanitization(self):
         with patch.object(self.ro_service, "inventory", return_value={"hosts": set(), "db": set(), "accounts": {"one_cn"}, "roots": set()}) as inv_mock:

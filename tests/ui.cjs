@@ -25,7 +25,11 @@ const start = async browser => {
 async function localOperations(browser) {
   const p = await start(browser);
   assert.equal(await p.locator(".grid.data").count(), 26);
-  assert.equal(await p.locator(".grid.data").first().evaluate(el => el.offsetHeight), 38);
+  assert.equal(await p.locator(".telemetry .i").count(), 78);
+  assert.equal(await p.locator(".telemetry .bad").count(), 1);
+  assert.equal(await p.locator(".grid.data").nth(2).locator(".telemetry").innerText(), "");
+  assert.equal(await p.locator(".staging,header.top,#ad-range").count(),0);
+  assert.equal(await p.locator(".telemetry .glyph-globe").evaluateAll(els=>new Set(els.map(el=>el.getBoundingClientRect().x)).size),1);
   assert.equal(await p.locator(".grid.data.problem").count(), 1);
   assert((await p.locator(".grid.data").first().innerText()).includes("缺少反代"));
 
@@ -45,7 +49,30 @@ async function localOperations(browser) {
   assert.equal(await scroller.evaluate(el => el.scrollTop), 150);
   await scroller.evaluate(el => el.scrollTop = 0);
 
-  await p.locator(".grid.data").first().click();
+  await click(p,"create");
+  await p.fill("#ad-domains","asdf.cc");
+  await visible(p,"#ad-db-0");
+  await click(p,"submitCreate"); await ready(p);
+  await visible(p,".stage.waiting");
+  await p.locator(".toast").waitFor({state:"hidden"});
+  await shot(p,"01-default");
+  await p.locator(".grid.data").nth(2).click();
+  assert.equal(await p.locator(".inset section").count(),4);
+  await shot(p,"03-detail");
+  await p.locator(".grid.data").nth(3).click();
+  assert.equal(await p.locator(".inset").count(),1);
+  await p.locator(".grid.data").nth(3).click();
+  await click(p,"create");
+  await p.fill("#ad-domains","abc.com\nts.abc.com");
+  await visible(p,"#ad-db-1");
+  assert.deepEqual(await p.locator(".remark").allTextContents(),["abc.com","ts.abc.com"]);
+  assert.equal(await p.locator(".compound span").first().innerText(),"/www/wwwroot/");
+  assert.equal(await p.locator("dialog[open]").count(),0);
+  assert(await p.locator(".compound span").first().evaluate(el=>el.offsetHeight<24));
+  await shot(p,"02-create");
+  await click(p,"cancelCreate");
+  assert.equal(await p.evaluate(()=>document.activeElement.dataset.a),"create");
+
   await click(p, "repair");
   await apply(p);
   assert.equal(await p.locator(".grid.data.problem").count(), 0);
@@ -56,39 +83,41 @@ async function localOperations(browser) {
   assert.equal(await p.inputValue("#ad-db-1"), "shop_demo_com_cn");
   await p.fill("#ad-db-0", "shop_demo_com_cn");
   await waitText(p, "2 行需修改");
-  assert(await act(p, "confirm").isDisabled());
+  assert(await act(p, "submitCreate").isDisabled());
 
   await p.fill("#ad-db-0", "custom_abc");
   await p.fill("#ad-domains", "shop.demo.com.cn\n新站.cn");
   await p.waitForFunction(() => document.querySelector("#ad-db-1")?.value === "custom_abc");
   await p.fill("#ad-domains", "shop.demo.com.cn\nnew.demo.cn");
   await waitText(p, "未匹配的手改项");
-  assert(await act(p, "confirm").isDisabled());
+  assert(await act(p, "submitCreate").isDisabled());
   await click(p, "adopt");
   await p.waitForFunction(() => document.querySelector("#ad-db-1")?.value === "custom_abc");
-  await shot(p, "create");
-  await apply(p);
-  await waitText(p, "等待导入");
-  await visible(p, ".ad-kv");
-  assert.equal(await p.locator(".grid.data").count(), 2);
-  await shot(p, "prepared");
-
-  await click(p, "history");
-  for (const fmt of ["json", "csv"]) {
-    const [file] = await Promise.all([p.waitForEvent("download"), click(p, fmt)]);
-    assert.equal(file.suggestedFilename(), "anqidock-audit." + fmt);
-    const text = fs.readFileSync(await file.path(), "utf8");
-    if (fmt === "csv") assert(text.startsWith("\ufeffseq,ts,instance,"));
-    else assert(JSON.parse(text).some(r => r.step === "prepare" && r.phase === "verified"));
-    assert(!["/www/wwwroot/", "password", "token_secret", "SELECT "].some(s => text.includes(s)));
-    await file.delete();
-  }
-  await click(p, "close");
+  await click(p,"submitCreate"); await ready(p);
+  await waitText(p,"等待导入");
+  assert.equal(await p.locator(".stage").count(),3);
+  await click(p,"fold");
+  assert(await p.locator(".progress").first().isHidden());
+  await click(p,"fold");
+  await p.locator(".tools [data-a=drawer]").click();
+  await visible(p,"aside.ad-drawer");
+  assert.equal(await p.locator(".topology>div").count(),3);
+  await waitText(p,"空库 custom_abc");
+  await waitText(p,"恢复 :8001");
+  assert.equal(await p.locator(".ad-drawer [data-a=csv],.ad-drawer [data-a=json]").count(),0);
+  await p.keyboard.press("Escape");
+  assert.equal(await p.evaluate(()=>document.activeElement.dataset.a),"drawer");
+  await p.locator(".toast").waitFor({state:"hidden"});
+  await click(p,"drawer");
+  await p.locator(".ad-drawer").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+  await shot(p,"04-drawer");
+  await p.locator(".scrim").click({position:{x:10,y:10}});
+  assert.equal(await p.locator(".ad-drawer").count(),0);
 
   await p.reload();
   await visible(p, ".grid.data");
-  assert.equal(await p.locator(".grid.data:has-text('待导入')").count(), 2);
-  assert.equal(await p.locator(".grid.data").count(), 28);
+  assert.equal(await p.locator(".stage.waiting").count(), 3);
+  assert.equal(await p.locator(".grid.data").count(), 26);
   assert.deepEqual(await saved(p), [0, 0]);
   await p.close();
 }
@@ -142,16 +171,16 @@ async function panelReadOnly(browser) {
   await click(p, "expand");
   await waitText(p, "子库读取无权限");
   assert.equal(await p.locator("[data-a=repair]").count(), 0);
-  await click(p, "evidence");
+  await click(p, "drawer");
   await waitText(p, "<b>原样文本</b>");
-  await click(p, "close");
+  assert.equal(await p.locator(".evidence b").count(),0);
+  await p.locator(".ad-drawer button").first().click();
 
   await click(p, "create");
   await p.fill("#ad-domains", "test.cn");
   await waitText(p, "全机占用未核实");
   await visible(p, "#ad-db-0");
-  const rect = await p.locator("dialog").boundingBox();
-  assert(Math.abs(rect.x + rect.width / 2 - 610) < 1 && Math.abs(rect.y + rect.height / 2 - 400) < 1);
+  assert.equal(await p.locator("dialog[open],[data-a=submitCreate]").count(),0);
   await shot(p, "panel-preview");
   assert.equal(await p.locator("[data-a=confirm]").count(), 0);
   await p.keyboard.press("Escape");
@@ -170,8 +199,8 @@ async function prepareAndEnable(browser) {
   });
   await p.selectOption("#ad-instance", {index:1});
   await p.locator("[data-a=filter][data-id=todo]").click();
-  assert.equal(await p.locator(".data:has-text('待导入')").count(), 3);
-  await p.locator(".grid.data .domain").first().click();
+  assert.equal(await p.locator(".stage.waiting").count(), 3);
+  await p.locator(".stage [data-a=recheckSite]").first().focus();
   const first = await p.evaluate(() => document.activeElement.id);
 
   const stageDb = (row, srcKey) => fs.copyFileSync(row[srcKey], row.db_file);
@@ -194,7 +223,7 @@ async function prepareAndEnable(browser) {
   assert(await act(p, "confirm").isDisabled());
   await p.keyboard.press("Escape");
   await waitText(p, "地址不符");
-  await p.locator('.data:has-text("地址不符") .operate').click();
+  assert.equal(await p.locator(".stage.mismatch [data-a=readySite]").count(),0);
   await waitText(p, "https://local.example.cn");
   await shot(p, "mismatch");
 
@@ -210,7 +239,7 @@ async function prepareAndEnable(browser) {
   await shot(p, "activation");
   await apply(p);
   await waitText(p, "已启用 2 站");
-  assert.equal(await p.locator(".grid.data").count(), 1);
+  assert.equal(await p.locator(".stage.mismatch").count(), 1);
   assert.deepEqual(fs.readFileSync(samples[1].wrong_db), fs.readFileSync(samples[1].db_file));
 
   stageDb(samples[1], "good_db");
@@ -219,6 +248,10 @@ async function prepareAndEnable(browser) {
   await apply(p);
   await waitText(p, "当前没有待办");
   assert.equal(actions.filter(x => x === "activate").length, 2);
+  assert.equal(await p.locator(".staging").count(),0);
+  await click(p,"drawer");
+  await waitText(p,"写入主库并开启反代");
+  assert.equal(await p.locator(".ad-drawer li").first().locator(".tag").innerText(),"已启用");
   for (const row of samples) assert.deepEqual(fs.readFileSync(row.good_db), fs.readFileSync(row.db_file));
   await p.close();
 }
@@ -235,16 +268,16 @@ async function compactAndLatency(browser) {
   await p.locator("#ad-db-19").focus();
   await p.keyboard.press("End");
   await p.keyboard.type("_ok");
-  await p.waitForFunction(() => !document.querySelector("dialog [data-a=confirm]").disabled);
+  await p.waitForFunction(() => !document.querySelector("[data-a=submitCreate]").disabled);
   assert.equal(await p.evaluate(() => document.activeElement.id), "ad-db-19");
   const geometry = await p.evaluate(() => {
     const bounds = s => document.querySelector(s).getBoundingClientRect();
-    const body = document.querySelector("dialog .body");
-    return [bounds("dialog").top, bounds("dialog").bottom, bounds("dialog .body").bottom,
-      bounds("dialog [data-a=confirm]").top, body.scrollTop, body.clientWidth - body.scrollWidth];
+    const body = document.querySelector("#ad-preview");
+    return [bounds(".workbench").top, bounds(".workbench").bottom, bounds("#ad-preview").bottom,
+      bounds("[data-a=submitCreate]").top, body.scrollTop, body.clientWidth - body.scrollWidth];
   });
-  assert(geometry[0] >= 18 && geometry[1] <= 522 && geometry[2] < geometry[3] && geometry[4] > 0 && geometry[5] === 0, geometry);
-  await shot(p, "short-dialog");
+  assert(geometry[0] >= 0 && geometry[1] <= 540 && geometry[2] < geometry[3] && geometry[4] > 0 && geometry[5] === 0, geometry);
+  await shot(p, "short-workbench");
   await p.keyboard.press("Escape");
 
   const list = p.locator(".scroller");
@@ -256,8 +289,7 @@ async function compactAndLatency(browser) {
     const top = document.querySelector(".expanded").getBoundingClientRect().top;
     return top >= box.top - 1 && top < box.bottom;
   }));
-  await click(p, "recheckSite"); await ready(p);
-  await p.locator(".grid.data .domain").nth(25).click();
+  await p.locator(".inset [data-a=recheckSite]").click(); await ready(p);
   await p.locator(".grid.data .domain").nth(25).click();
   assert.equal(await list.evaluate(el => el.scrollTop), original);
 
@@ -286,13 +318,25 @@ async function compactAndLatency(browser) {
   await p.fill("#ad-db-1", "override_2");
   await p.waitForFunction(() => document.querySelector("#ad-action-note").textContent === "2 行需修改");
   await click(p, "removeLine");
-  await p.waitForFunction(() => !document.querySelector("dialog [data-a=confirm]").disabled);
+  await p.waitForFunction(() => !document.querySelector("[data-a=submitCreate]").disabled);
   assert.equal(await p.inputValue("#ad-db-0"), "override_2");
   await p.keyboard.press("Escape");
 
   await p.setViewportSize({width:390, height:844});
+  assert.equal(await p.locator(".workbench").count(),0);
+  await list.evaluate(el=>el.scrollTop=0);
   await shot(p, "mobile-sites");
-  assert(await p.evaluate(() => document.body.scrollWidth <= innerWidth));
+  const fits = () => p.evaluate(() => document.body.scrollWidth <= innerWidth &&
+    [...document.querySelectorAll(".wrap,.staging,.scroller,.workbench,#ad-preview,.ad-drawer")].every(el=>el.scrollWidth<=el.clientWidth+1));
+  assert(await fits());
+  await click(p,"drawer");
+  await p.locator(".ad-drawer").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+  assert(await fits());
+  await p.keyboard.press("Escape");
+  await click(p,"create");
+  await p.fill("#ad-domains","abc.com");
+  await visible(p,"#ad-dir-0");
+  assert(await fits());
   await p.close();
 }
 
@@ -301,13 +345,13 @@ async function compactAndLatency(browser) {
   const browser = await chromium.launch();
   try {
     await localOperations(browser);
-    console.log("Single-host list, instance switch, proxy repair, creation, audit export and reload passed");
+    console.log("Single-host list, instance switch, proxy repair, creation, audit drawer and reload passed");
     await panelReadOnly(browser);
-    console.log("Read-only panel bridge, CSRF, manual discovery, unknown DB and preview dialog passed");
+    console.log("Read-only panel bridge, CSRF, manual discovery, unknown DB and inline preview passed");
     await prepareAndEnable(browser);
     console.log("External import, focus return, address drift pause and batch/single activation passed");
     await compactAndLatency(browser);
-    console.log("Short dialog geometry, scroll recovery, out-of-order plan guard and mobile layout passed");
+    console.log("Short workbench geometry, scroll recovery, out-of-order plan guard and mobile layout passed");
     assert.deepEqual(errors, []);
   } catch (err) {
     for (const [i, page] of browser.contexts().flatMap(c => c.pages()).entries()) {

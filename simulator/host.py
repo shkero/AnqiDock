@@ -112,7 +112,7 @@ class LabHost(object):
                 pw = "pw_" + entry["db"]
                 self.data["databases"].append({
                     "id": db_id, "name": entry["db"], "username": entry["db"], "password": pw,
-                    "accept": "127.0.0.1", "ps": entry["domain"], "type": "MySQL",
+                    "accept": "127.0.0.1", "ps": entry["remark"], "type": "MySQL",
                 })
                 self.write_subsite_db(entry["db"], entry["scheme"] + "://" + entry["domain"], "Site-" + entry["domain"])
                 websites.append({
@@ -126,7 +126,7 @@ class LabHost(object):
                 if anomalies and n == 0 and j == 1:
                     continue
                 proxy_host = "$http_host" if (anomalies and n == 0 and j == 2) else entry["domain"]
-                self._add_proxy_record(entry["hosts"], "http://127.0.0.1:" + str(port), proxy_host, entry["domain"])
+                self._add_proxy_record(entry["hosts"], "http://127.0.0.1:" + str(port), proxy_host, entry["remark"])
             self.data["instances"][main_db] = {"port": port, "go_name": go_name, "websites": websites}
 
     def _add_proxy_record(self, dlist, proxy_pass, proxy_host, remark):

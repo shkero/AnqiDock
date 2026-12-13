@@ -6,8 +6,7 @@ Compatible with Python 3.7 through Python 3.13+.
 """
 
 from contextlib import contextmanager
-import csv
-import io
+import re
 import json
 import os
 from pathlib import Path
@@ -191,32 +190,54 @@ class StateStore(object):
             ]
             self._save(doc)
 
-    def audit(self, step, uid, site_id, phase, summary=""):
+    @staticmethod
+    def _event(row):
+        phases = {"prepare": "pending", "activate": "enabled", "repair": "repaired", "rollback": "rolled_back"}
+        step = row.get("step")
+        if step not in phases:
+            return None
+        phase = row.get("phase")
+        if phase == "verified":
+            phase = phases[step]
+        if phase not in (phases[step], "failed"):
+            return None
+        # Never forward raw exception messages, SQL, legacy summaries or credentials.
+        domain = str(row.get("domain") or "")
+        if not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", domain):
+            domain = ""
+        detail = str(row.get("detail") or "")
+        if not re.fullmatch(r"空库 [a-zA-Z0-9_]{1,64} · 暂停态反代|恢复 :[0-9]{1,5} 宝塔原生反代", detail):
+            detail = {
+                "prepare": "分站资源已准备，等待导入",
+                "activate": "写入主库并开启反代，合并刷新实例",
+                "repair": "已恢复宝塔原生反代",
+                "rollback": "已回退主库登记，请核对反代状态",
+            }[step]
+        if phase == "failed":
+            detail = "操作未完成，请重新检查"
+        return dict(ts=int(row.get("ts") or 0), instance=str(row.get("instance") or ""),
+                    site=int(row.get("site") or 0), step=step, phase=phase, domain=domain, detail=detail)
+
+    def audit(self, step, uid, site_id, phase, summary="", domain="", detail=""):
+        event = self._event(dict(ts=self.now(), instance=uid, site=site_id, step=step,
+                                 phase=phase, domain=domain, detail=detail))
+        require(event is not None, "操作记录类型无效")
         with self._guard:
             doc = self._load()
-            seq = (doc["audit"][-1]["seq"] + 1) if doc["audit"] else 1
-            doc["audit"].append({
-                "seq": seq,
-                "ts": self.now(),
-                "instance": str(uid or ""),
-                "site": int(site_id or 0),
-                "step": str(step),
-                "phase": str(phase),
-                "evidence": digest([step, uid, site_id, phase, summary])[:16],
-            })
-            if len(doc["audit"]) > 200:
-                doc["audit"] = doc["audit"][-200:]
+            doc["audit"] = doc["audit"][-199:] + [event]
             self._save(doc)
 
-    def export(self, fmt):
+    def recent_audit(self):
         with self._guard:
-            rows = list(self._load()["audit"])
-        if fmt == "json":
-            return canonical(rows)
-        require(fmt == "csv", "未知导出格式")
-        buf = io.StringIO(newline="")
-        cols = ["seq", "ts", "instance", "site", "step", "phase", "evidence"]
-        writer = csv.DictWriter(buf, fieldnames=cols)
-        writer.writeheader()
-        writer.writerows(rows)
-        return "\ufeff" + buf.getvalue()
+            rows = self._load()["audit"]
+        events = []
+        for row in reversed(rows):
+            try:
+                event = self._event(row)
+            except (TypeError, ValueError, AttributeError, OverflowError):
+                continue
+            if event:
+                events.append(event)
+            if len(events) == 20:
+                break
+        return events

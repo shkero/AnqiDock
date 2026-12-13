@@ -70,6 +70,25 @@ def _ok_sub(domain="www.a.example.cn", scheme="https", tpl="default", **extra):
 
 
 class ReconcileCoreTests(unittest.TestCase):
+    def test_host_topology_and_public_primary(self):
+        meta = dict(id="u", name="go", port=8001, path="/srv/go", main_db="anqi_main",
+                    running=True, panel_go={"id": 1, "domains": []})
+        row = dict(id=1, root=meta["path"], db=meta["main_db"])
+        for sub, domain in (({"state": "ok", "missing_system": True}, ""),
+                            (_ok_sub(base_url=""), ""), (_ok_sub("public.cn"), "public.cn")):
+            result = reconcile.reconcile_instance(
+                meta, dict(state="ok", rows=[row]), {1: sub},
+                {1: _ok_dir() if domain else dict(state="ok", exists=True)}, _base_snap())
+            inst = reconcile.catalog({"instances": [result["instance"]]}, 1)["instances"][0]
+            self.assertEqual(inst["path"], meta["path"])
+            self.assertEqual(inst["main_db"], meta["main_db"])
+            self.assertEqual(inst["host_only"], not domain)
+            self.assertEqual(inst["default_domain"], domain)
+            site = inst["sites"][0]
+            self.assertEqual(site["domain"], domain)
+            self.assertEqual(site["checks"], ["ok"] * 4)
+            self.assertEqual(site["issues"], [])
+
     def test_four_way_reconciliation_matrix(self):
         inst_meta = {"id": "inst1", "name": "anqi", "port": 8001, "running": True, "panel_go": {"id": 1, "enabled": True, "domains": []}}
         primary_row = {"id": 1, "root": "/www/wwwroot/anqi", "status": 1, "parent": 0, "mysql_valid": True, "db": "anqi_main", "db_user": "anqi_main", "db_host": "127.0.0.1"}
@@ -103,6 +122,8 @@ class ReconcileCoreTests(unittest.TestCase):
                     panel_snap=snap,
                 )
                 site = next(s for s in out["instance"]["sites"] if s["id"] == 2)
+                if name == "healthy_all_ok":
+                    self.assertEqual(site["remark"], "www.a.example.cn")
                 self.assertEqual(site["checks"], exp_checks)
                 self.assertEqual(site["protected"], exp_protected)
 
