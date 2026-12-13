@@ -138,6 +138,10 @@ class Ledger:
         with self.tx() as db:
             self.save(db, key, value)
 
+    def delete(self, key):
+        with self.tx() as db:
+            db.execute("DELETE FROM docs WHERE k=?", (key,))
+
     def listing(self, prefix):
         with self.tx(False) as db:
             return [

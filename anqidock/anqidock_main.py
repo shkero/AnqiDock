@@ -24,15 +24,17 @@ if not __package__:
 
 from .dockcore import live
 from .dockcore.domains import preview
-from .dockcore.guard import require
+from .dockcore.guard import Denied, number, require
 from .dockcore.ledger import Ledger
-from .dockcore.local import repair_plan
+from .dockcore.local import LocalPlans, repair_plan
+from .dockcore.panel import BtRuntime, PanelNode
 from .dockcore.rpc import respond
 from .dockcore.views import catalog
 
 
 PRIVATE = Path("/www/server/panel/data/anqidock")
 LOCK = "当前面板仅支持巡检和预览。"
+CROSS_HOST_LOCK = "跨机迁移接收通道尚未在面板开放；当前支持本机巡检、新建分站、导入核对与反代启用。"
 
 
 # One short-lived inventory per open preview. Keep names only, never discovery
@@ -96,12 +98,71 @@ def _management(request, session):
     return _dispatch(op, data)
 
 
-def _dispatch(op, data):
+def _dispatch(op, data, *, node=None):
+    if node is None:
+        runtime = BtRuntime()
+        if not runtime.available:
+            return _dispatch_readonly(op, data, runtime.missing_reason or LOCK)
+        node = PanelNode(Ledger(PRIVATE), runtime=runtime)
+
+    if not node.writable:
+        return _dispatch_readonly(op, data, LOCK)
+
+    now = int(time.time())
+    if op == "export":
+        return node.store.export(data["format"])
+    require(
+        op in ("state", "poll", "discover", "plan", "apply", "recheck_site", "review_activation", "activate"),
+        CROSS_HOST_LOCK,
+    )
+    result = dict(mode="panel", writable=True, now=now, jobs=[], windows=[], notice=CROSS_HOST_LOCK)
+    if op == "poll":
+        return result
+    if op == "recheck_site":
+        node.recheck(data["uid"], number(data["site"], 2, 2**32 - 1))
+        return dict(result, **catalog(node.discover(), now))
+    if op == "apply":
+        return LocalPlans(node).execute(data["id"], data["hash"], data.get("confirmed"))
+    if op == "review_activation":
+        return LocalPlans(node).review(data["uid"], data["ids"])
+    if op == "activate":
+        return LocalPlans(node).activate(data["id"], data["hash"], data["ids"], data.get("confirmed"))
+    if op == "plan":
+        if "site" in data:
+            return LocalPlans(node).plan(data["uid"], site=data["site"])
+        inst = node.instance(data["uid"])
+        require(inst["running"], "实例没有运行")
+        plans = LocalPlans(node)
+        cached = _preview_inventory(data)
+        if cached is not None:
+            rows = preview(data["items"], cached)
+            if any(r["errors"] for r in rows):
+                return dict(rows=rows, inventory=data["inventory"])
+            plan = plans._issue(data["uid"], rows, "prepare")
+            return dict(plan, inventory=data["inventory"])
+        inv = node.inventory()
+        key = _preview_inventory(data, inv)
+        rows = preview(data["items"], inv)
+        if any(r["errors"] for r in rows):
+            return dict(rows=rows, inventory=key)
+        plan = plans._issue(data["uid"], rows, "prepare")
+        return dict(plan, inventory=key)
+    if op == "discover":
+        discovery = node.discover(data.get("path"), data.get("port"))
+        if data.get("path") and discovery.get("instances"):
+            for inst in discovery["instances"]:
+                node.remember_manual(inst["id"], data["path"], inst["port"])
+    else:
+        discovery = node.discover()
+    return dict(result, **catalog(discovery, now))
+
+
+def _dispatch_readonly(op, data, notice=LOCK):
     require(op in ("state", "poll", "discover", "plan", "export"), LOCK)
     now = int(time.time())
     if op == "export":
         return Ledger(PRIVATE).export(data["format"])
-    result = dict(mode="panel", writable=False, now=now, jobs=[], windows=[], notice=LOCK)
+    result = dict(mode="panel", writable=False, now=now, jobs=[], windows=[], notice=notice)
     if op == "poll":
         return result
     if op == "plan" and "site" not in data:

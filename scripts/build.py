@@ -24,7 +24,7 @@ MANIFEST = (
     "dockcore/public_suffix_list.dat",
     *(
         "dockcore/" + name + ".py"
-        for name in "__init__ channel domains guard handoff ledger live local migration pairing planning probe rpc snapshot transfer views".split()
+        for name in "__init__ channel domains guard handoff ledger live local migration pairing panel planning probe rpc snapshot transfer views".split()
     ),
     *(
         "dockcore/idna/" + name

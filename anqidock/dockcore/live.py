@@ -42,6 +42,7 @@ MAX_CONFIG_BYTES = 256 * 1024
 DEFAULT_PANEL_DIR = "/www/server/panel"
 DEFAULT_PANEL_CLASS_DIR = "/www/server/panel/class"
 DEFAULT_VHOST_NGINX_DIR = "/www/server/panel/vhost/nginx"
+DEFAULT_PROXY_META_DIR = "/www/server/proxy_project/sites"
 DEFAULT_ALLOWED_ROOTS: tuple[str, ...] = (
     "/www/wwwroot",
     "/www/server/go_project",
@@ -1064,7 +1065,13 @@ def _extract_proxy_rules_from_config(
             or item.get("host")
             or ""
         )
-        location = item.get("proxy_dir") or item.get("from_path") or item.get("location") or "/"
+        location = (
+            item.get("proxy_path")
+            or item.get("proxy_dir")
+            or item.get("from_path")
+            or item.get("location")
+            or "/"
+        )
         raw_stat = item.get("status", item.get("type", site_status if site_status is not None else 1))
         enabled = str(raw_stat).strip().lower() not in {"0", "false", "stop", "stopped", "disabled"}
         if _has_replacements(item) or item.get("custom_conf"):
@@ -1201,6 +1208,7 @@ def _inspect_vhost_conf(
             if line.strip() != "rewrite ^(/.*)$ https://$host$1 permanent;"
         )
         has_complex = bool(_NGINX_COMPLEX_RE.search(review_lines)) or len(passes) > 1
+        ssl_enabled = bool(re.search(r"^\s*ssl_certificate\s+", active_lines, re.MULTILINE))
 
         return (
             "ok",
@@ -1213,6 +1221,7 @@ def _inspect_vhost_conf(
                 "upstream_port": u_port,
                 "proxy_host": hosts[0] if hosts else "",
                 "custom_rules": has_complex,
+                "ssl_enabled": ssl_enabled,
             },
             None,
         )
@@ -1220,11 +1229,47 @@ def _inspect_vhost_conf(
     return ("missing", None, None)
 
 
+def _inspect_proxy_project_json(
+    proxy_meta_dir: Optional[str],
+    site_name: str,
+) -> Optional[dict[str, Any]]:
+    """Safely read Baota native proxy metadata JSON if present."""
+    if not proxy_meta_dir or not site_name or not _SAFE_CONF_NAME_RE.match(site_name):
+        return None
+    try:
+        meta_st = os.lstat(proxy_meta_dir)
+    except OSError:
+        return None
+    if _is_link_or_reparse(meta_st) or not stat.S_ISDIR(meta_st.st_mode):
+        return None
+    meta_real = os.path.realpath(proxy_meta_dir)
+    site_dir = os.path.join(meta_real, site_name)
+    try:
+        site_st = os.lstat(site_dir)
+    except OSError:
+        return None
+    if _is_link_or_reparse(site_st) or not stat.S_ISDIR(site_st.st_mode):
+        return None
+    site_real = os.path.realpath(site_dir)
+    if not _is_within_root(site_real, meta_real, allow_equal=False):
+        return None
+    fpath = os.path.join(site_real, f"{site_name}.json")
+    state, raw_bytes, _ = _read_regular_file_bounded(fpath, site_real, max_bytes=MAX_CONFIG_BYTES)
+    if state != "ok" or raw_bytes is None:
+        return None
+    try:
+        loaded = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
 def _read_panel_snapshot(
     public_mod: Any,
     redactor: _Redactor,
     *,
     vhost_dir: Optional[str] = DEFAULT_VHOST_NGINX_DIR,
+    proxy_meta_dir: Optional[str] = DEFAULT_PROXY_META_DIR,
 ) -> dict[str, Any]:
     """Collect a read-only snapshot of Baota Panel's sites, domains, databases, and backups."""
     evidence: list[str] = []
@@ -1363,7 +1408,14 @@ def _read_panel_snapshot(
         )
 
         if is_proxy:
+            meta_cfg = _inspect_proxy_project_json(proxy_meta_dir, sname)
             rules, custom_rules = _extract_proxy_rules_from_config(parsed_cfg, sstatus_raw)
+            if meta_cfg:
+                m_rules, m_custom = _extract_proxy_rules_from_config(meta_cfg, sstatus_raw)
+                if not rules and m_rules:
+                    rules = m_rules
+                if m_custom:
+                    custom_rules = True
             v_state, v_info, v_issue = _inspect_vhost_conf(
                 vhost_dir, sname, prefix_candidates=("proxy_", "")
             )
@@ -1385,6 +1437,7 @@ def _read_panel_snapshot(
             record["vhost_state"] = v_state
             record["vhost_info"] = v_info
             record["vhost_issue"] = v_issue
+            record["ssl_enabled"] = bool(v_info and v_info.get("ssl_enabled"))
             proxies.append(record)
         elif is_go:
             go_projects.append(record)
@@ -2383,6 +2436,57 @@ def _inspect_site_backup(
     }
 
 
+def _read_instance_config(
+    real_dir: str,
+    panel_go_site: Optional[dict[str, Any]],
+    redactor: _Redactor,
+) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """Safely read and parse AnqiCMS instance ``config.json`` after ownership verification."""
+    display_dir = _norm_display_path(real_dir)
+    cfg_path = os.path.join(real_dir, "config.json")
+    cfg_state, cfg_bytes, cfg_err = _read_regular_file_bounded(
+        cfg_path, real_dir, max_bytes=MAX_CONFIG_BYTES
+    )
+    if cfg_state != "ok" or cfg_bytes is None:
+        return (None, f"实例目录 {display_dir} 的 config.json 无法安全读取：{cfg_err}")
+
+    try:
+        raw_cfg = json.loads(cfg_bytes.decode("utf-8"))
+        if not isinstance(raw_cfg, dict):
+            raise ValueError("config root not object")
+    except (UnicodeDecodeError, ValueError):
+        # Never echo raw file content or JSONDecodeError snippet!
+        return (None, f"实例目录 {display_dir} 的 config.json JSON 结构无效")
+
+    server_sec = raw_cfg.get("server") if isinstance(raw_cfg.get("server"), dict) else {}
+    mysql_sec = raw_cfg.get("mysql") if isinstance(raw_cfg.get("mysql"), dict) else {}
+
+    # Immediately register main DB password and secret keys into redactor.
+    redactor.register(mysql_sec.get("password"))
+    for k, v in raw_cfg.items():
+        if "secret" in str(k).lower() or "token" in str(k).lower() or "password" in str(k).lower():
+            redactor.register(v)
+
+    explicit_cfg_port = server_sec.get("port")
+    panel_cfg_port = (panel_go_site or {}).get("project_config_parsed", {}).get("port")
+    port = DEFAULT_ANQI_PORT
+    if explicit_cfg_port is not None:
+        try:
+            port = int(explicit_cfg_port)
+        except (TypeError, ValueError):
+            return (None, f"实例目录 {display_dir} 的 config.json server.port 无效")
+    elif panel_cfg_port is not None:
+        try:
+            port = int(panel_cfg_port)
+        except (TypeError, ValueError):
+            port = DEFAULT_ANQI_PORT
+
+    if not (1 <= port <= 65535):
+        return (None, f"实例目录 {display_dir} 配置端口 {port} 超出有效范围")
+
+    return ({"server": server_sec, "mysql": mysql_sec, "port": port}, None)
+
+
 def _reconcile_single_instance(
     *,
     real_dir: str,
@@ -2407,50 +2511,13 @@ def _reconcile_single_instance(
         evidence.append(f"跳过目录 {display_dir}：{own_msg}（未连接任何数据库）")
         return (None, evidence)
 
-    cfg_path = os.path.join(real_dir, "config.json")
-    cfg_state, cfg_bytes, cfg_err = _read_regular_file_bounded(
-        cfg_path, real_dir, max_bytes=MAX_CONFIG_BYTES
-    )
-    if cfg_state != "ok" or cfg_bytes is None:
-        evidence.append(f"实例目录 {display_dir} 的 config.json 无法安全读取：{cfg_err}")
+    parsed_cfg, cfg_issue = _read_instance_config(real_dir, panel_go_site, redactor)
+    if cfg_issue or parsed_cfg is None:
+        evidence.append(cfg_issue or f"实例目录 {display_dir} 的 config.json 无效")
         return (None, evidence)
 
-    try:
-        raw_cfg = json.loads(cfg_bytes.decode("utf-8"))
-        if not isinstance(raw_cfg, dict):
-            raise ValueError("config root not object")
-    except (UnicodeDecodeError, ValueError):
-        # Never echo raw file content or JSONDecodeError snippet!
-        evidence.append(f"实例目录 {display_dir} 的 config.json JSON 结构无效")
-        return (None, evidence)
-
-    server_sec = raw_cfg.get("server") if isinstance(raw_cfg.get("server"), dict) else {}
-    mysql_sec = raw_cfg.get("mysql") if isinstance(raw_cfg.get("mysql"), dict) else {}
-
-    # Immediately register main DB password into redactor.
-    redactor.register(mysql_sec.get("password"))
-    for k, v in raw_cfg.items():
-        if "secret" in str(k).lower() or "token" in str(k).lower() or "password" in str(k).lower():
-            redactor.register(v)
-
-    explicit_cfg_port = server_sec.get("port")
-    panel_cfg_port = (panel_go_site or {}).get("project_config_parsed", {}).get("port")
-    port = DEFAULT_ANQI_PORT
-    if explicit_cfg_port is not None:
-        try:
-            port = int(explicit_cfg_port)
-        except (TypeError, ValueError):
-            evidence.append(f"实例目录 {display_dir} 的 config.json server.port 无效")
-            return (None, evidence)
-    elif panel_cfg_port is not None:
-        try:
-            port = int(panel_cfg_port)
-        except (TypeError, ValueError):
-            port = DEFAULT_ANQI_PORT
-
-    if not (1 <= port <= 65535):
-        evidence.append(f"实例目录 {display_dir} 配置端口 {port} 超出有效范围")
-        return (None, evidence)
+    mysql_sec = parsed_cfg["mysql"]
+    port = parsed_cfg["port"]
 
     if requested_port is not None and port != requested_port:
         evidence.append(
@@ -2724,6 +2791,15 @@ def _reconcile_single_instance(
             sub_query_state = "bad"
             sub_meta: dict[str, Any] = {}
             sub_issues = ["因主库子库连接配置无效，无法连接分站数据库"]
+        elif (
+            sid != 1
+            and item["status"] != 1
+            and not item["use_default"]
+            and not str(item["site_mysql"].get("password") or "")
+        ):
+            sub_query_state = "bad"
+            sub_meta = {}
+            sub_issues = ["待启用预留登记（主库暂未写入连接密码）"]
         elif not _is_local_host(eff_host):
             sub_query_state = "bad"
             sub_meta = {}
@@ -3014,6 +3090,7 @@ def discover(
     allowed_roots: Optional[Iterable[str]] = None,
     backup_roots: Optional[Iterable[str]] = None,
     vhost_dir: Optional[str] = DEFAULT_VHOST_NGINX_DIR,
+    proxy_meta_dir: Optional[str] = DEFAULT_PROXY_META_DIR,
     panel_module: Any = None,
     mysql_connect: Optional[Callable[..., Any]] = None,
     probe_runtime: Optional[
@@ -3070,7 +3147,12 @@ def discover(
             bt_public = None
             evidence.append(redactor.sanitize(f"加载宝塔 public 模块异常: {exc}"))
 
-    panel_snap = _read_panel_snapshot(bt_public, redactor, vhost_dir=vhost_dir)
+    panel_snap = _read_panel_snapshot(
+        bt_public,
+        redactor,
+        vhost_dir=vhost_dir,
+        proxy_meta_dir=proxy_meta_dir,
+    )
     evidence.extend(panel_snap.get("evidence") or [])
     if inventory is not None:
         for group in ("go_projects", "proxies", "other_sites"):

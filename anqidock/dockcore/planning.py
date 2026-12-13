@@ -42,8 +42,8 @@ def read_source(node, uid, sid):
     require(
         not site["protected"] and site["checks"] == ["ok"] * 4, "源站四端未通过、受保护或读取失败，请先巡检"
     )
-    folder(site["root"].removeprefix("/www/wwwroot/"))
     require(site["root"].startswith("/www/wwwroot/"), "源站路径超出站点目录")
+    folder(site["root"][len("/www/wwwroot/"):])
     resources = node.resources(uid, sid)
     return {
         **site,

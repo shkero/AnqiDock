@@ -1,5 +1,16 @@
 # AnqiDock 验收记录
 
+## 0.3.0 本地回归
+
+本版尚未部署到真实宝塔服务器，未修改或读取任何生产站点。以下均为本地合成环境、有状态替身与自动化检查结果。
+
+- Windows（Python 3.14.0）运行 `python -B -W default -m unittest discover -s tests -v`：共 137 项，通过 136 项，跳过 1 项（Linux 安装脚本测试），耗时 92.874 秒。
+- Ubuntu WSL2（Python 3.12.3）运行 `python3 -B -W default -m unittest discover -s tests -v`：共 137 项全部通过（0 跳过），耗时 573.443 秒，包含插件目录安装、升级、活动任务拦截与保账本卸载测试。
+- 新增[单机面板适配器集成测试](../tests/test_panel_live.py) 5 项，使用有状态宝塔（`database`、`mod.project.proxy.comMod`、`public`、Go 实例管理）、MySQL 替身与回环 HTTP 替身覆盖：新增分站→空库/账号/目录/停用反代/密码封存停用登记→SQL 导入与模板核对→合并 Go 重启+Layer-1 隔离验站+开放反代+Layer-2 复验；部分创建失败+丢回执续做+外部抢占碰撞阻断；部分验站失败保护与邻站变更自动回退；缺失反代「补建反代」及失败隔离；手动录入实例持久化与 Python 3.7 AST/禁用标准库静态检查（验证无 `removeprefix` 等 3.8+/3.9+ API）。
+- [独立进程恢复](../tests/restart.py)运行 `python -B -m tests.restart --mib 64` 通过（耗时 13.76 秒，`resumed_file_bytes=1048576`，`attachment_bytes=67108864`，`source_unchanged=true`）。
+- [Playwright 浏览器回归](../tests/ui.cjs)运行 `python -B -m tests.browser` 全部 5 组用例通过（耗时 38 秒）。
+- Windows 与 Linux 运行 `python scripts/build.py --check` 均通过且构建产物字节一致：`dist/anqidock.zip` 共 1,310,696 字节（含 41 个条目、28 个 Python 模块），SHA-256 为 `98305050660af170951477a518c9bc90fd0e4bdb5d8f47eaee051f6d3e57249f`，全部 28 个模块通过 `ast.parse(..., feature_version=(3, 7))` 解析。本版尚未直接在 Python 3.7.16 运行时或真实宝塔主机运行。
+
 ## 0.2.0 本地回归
 
 本版没有部署，也没有读取或更改生产站点。以下均为合成数据和自动化检查。
@@ -33,11 +44,11 @@
 | 本机只读发现 | 对照 Go 项目和 CMS v3.8.6 配置结构 | 模拟 `public.M`、本机 DB-API 与非默认 Nginx 布局，实际临时目录和回环探测 | 单机 Go 项目、主站及分站列表，目录与程序路径归属一致 | 其他部署结构、备份落盘路径与实际配置对应关系 |
 | AnqiCMS v3.8.6 新建与存量挂载 | 核对 8 个 Go 文件，标签与规格提交的这些文件内容相同 | 空白站无演示内容，存量站保留业务、模板、管理员哈希和配置，重映射父子 ID | 无 | 正式管理员授权、验证码、官方建站 API、真实主库事务、密钥兼容、缓存刷新、单站定时任务及写入口隔离 |
 | MySQL，服务器版本未指定 | 已检查 CMS 连接配置和子库读取路径 | 用 DB-API 替身检查 InnoDB、一致性事务、DDL 漂移及结构化导出。真实 SQLite 样本库执行还原 | 无 | MySQL 账号权限、备份完整性和真实导入。导入函数固定拒绝写入，SQLite 的六表模型只用于演练 |
-| 原生反代与 Go 刷新 | 已核对项目、绑定、规则及删除参数说明 | 以独立面板记录模拟创建、停用、丢回执认领、按 ID 删除和合并重启 | 无 | 本机 Python 写接口、`nginx -t`、`remove_path=0` 实际效果、真实重启时间和路由就绪 |
+| 原生反代与 Go 刷新 | 已核对项目、绑定、规则、`/www/server/proxy_project/sites/<site>/<site>.json` 与 `set_site_stop` 字符串参数约束 | 本地替身覆盖创建、停用（`set_site_stop` 字符串参数）、按 ID 回读认领、Layer-1/Layer-2 验站、补建反代与失败回退 | 无（0.3.0 待实机） | 真实宝塔 10.0.2/Python 3.7.16 写接口、`nginx -t`、真实重启时间与路由就绪 |
 | 插件直连与签名备选 | 核对面板路由及签名约定 | 角色分离、单次授权、撤销过期、版本限制、显式同意、密钥擦除、带 MAC 的二进制分块、真实回环 TLS | 无 | 面板动态路由与出口 IP 限制。签名分支仅在内存验证授权条件并计算模拟请求签名，没有连接真实面板 API 或实现生产签名接收端 |
 | 文件迁移与清源 | 已核对业务范围及反代删除契约 | 临时文件、真实 tar、限额、摘要、进程中断、隔离快照替换、授权回执与剩余步骤恢复 | 无 | 公网链路、面板请求大小与超时、磁盘实际峰值、目标 `www:www` 属主、真实写入与残余流量采集、双端清源权限 |
 
-面板控制器只提供登录后的 `manage` 入口。除获取会话校验值外，仅开放 `state`、`poll`、`discover`、`plan` 和 `export`。实机预览的冲突检测只涵盖成功发现的资源。当前版本没有自动开通写操作的开关。演练服务器、测试密钥、原型图片及测试代码均不在 ZIP 中。
+面板控制器提供登录后的 `manage` 入口与 `bootstrap` 会话校验。检测到面板运行模块（`BtRuntime().available` 为真）时开启单机写模式（`writable=True`），开放 `state`、`poll`、`discover`、`plan`、`apply`、`recheck_site`、`review_activation`、`activate` 与 `export`，保持 `CROSS_HOST_LOCK` 拒绝所有跨机迁移/接收操作；缺少面板运行模块时自动退回只读预览模式（仅开放 `state`、`poll`、`discover`、`plan`、`export`）。演练服务器、测试密钥、原型图片及测试代码均不在 ZIP 中。
 
 ## 0.1.0 离线基线与复现环境
 

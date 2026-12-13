@@ -272,7 +272,7 @@
       <div><small>绑定域名</small> ${esc(s.hosts.join("、")||"未知")}</div><div><small>反代 Host</small> ${esc(s.proxy_host||"未确认")}</div></div>
       ${!s.todo?`<small>登记 #${s.id}　·　反代 ${s.proxy_id?"#"+s.proxy_id:"未确认"}${s.upstream_port?"　·　上游 :"+s.upstream_port:""}　·　模板 ${esc(s.template||"未知")}　·　备份${backup}${s.shared_db_user?" · 共享账号，保留":""}</small>`:""}
       <div class="between"><small>${s.todo?(s.stage==="incomplete"?"资源状态待核实":"反代停用"):checks}</small>
-      <div class="actions">${repair?btn("repair","预览补建","btn",`data-id="${s.id}" ${disabled(stale)}`):""}
+      <div class="actions">${repair?btn("repair",state.writable?"补建反代":"预览补建","btn",`data-id="${s.id}" ${disabled(stale)}`):""}
       ${btn("recheckSite","重新检查","btn",`data-id="${s.id}"`)}</div></div></div>`;
     return html;
   }

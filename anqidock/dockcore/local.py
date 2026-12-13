@@ -1,5 +1,6 @@
 """Two-phase local plans. The production adapter exposes no executor until verified."""
 
+from contextlib import contextmanager
 import secrets
 
 from .domains import preview
@@ -94,6 +95,14 @@ class LocalPlans:
                 self.store.put("local/" + job, plan)
             return results
 
+    @contextmanager
+    def _resuming(self, uid, job):
+        if hasattr(self.node, "resuming"):
+            with self.node.resuming(uid, job):
+                yield
+        else:
+            yield
+
     def _prepare(self, job, uid, rows):
         # Retry only this job's reservations. Never infer ownership from a matching name.
         existing = [self.node.prepared(uid, job, i, row) for i, row in enumerate(rows)]
@@ -101,7 +110,8 @@ class LocalPlans:
         if todo:
             items = [dict(url=r["domain"], scheme=r["scheme"], db=r["db"], dir=r["dir"],
                           hosts=r["hosts"]) for r in todo]
-            require(todo == self._read(uid, items), "资源已被占用，请重新核对")
+            with self._resuming(uid, job):
+                require(todo == self._read(uid, items), "资源已被占用，请重新核对")
         results = []
         for i, row in enumerate(rows):
             self.store.event(job, 1, i, "publish", "intent", row)
@@ -167,19 +177,29 @@ class LocalPlans:
             # One explicit consent authorizes one batch, never a second attempt or an expanded scope.
             plan["finished"] = True
             self.store.put("local/" + job, plan)
-            self.node.restart(uid, job)
-            passed, failed = [], []
-            for r in rows:
-                sid = r["id"]
-                try:
-                    self.node.verify_isolated(uid, sid)
-                    passed.append(sid)
-                except (OSError, ValueError, KeyError):
-                    failed.append(sid)
-                    self.store.event(job, 1, sid, "verify", "failed", r)
-            self.node.neighbors(uid, sample)
-            require(rows == self._candidates(uid, ids), "验站期间资源已变化，未开放反代")
-            require(self._impact(self.node.instance(uid)) == impact, "同实例站点范围已变化，未开放反代")
-            self.node.commit_activation(uid, passed, failed, sample)
+            if hasattr(self.node, "stage_activation"):
+                self.node.stage_activation(uid, ids)
+            try:
+                self.node.restart(uid, job)
+                passed, failed = [], []
+                for r in rows:
+                    sid = r["id"]
+                    try:
+                        self.node.verify_isolated(uid, sid)
+                        passed.append(sid)
+                    except (OSError, ValueError, KeyError):
+                        failed.append(sid)
+                        self.store.event(job, 1, sid, "verify", "failed", r)
+                self.node.neighbors(uid, sample)
+                require(rows == self._candidates(uid, ids), "验站期间资源已变化，未开放反代")
+                require(self._impact(self.node.instance(uid)) == impact, "同实例站点范围已变化，未开放反代")
+                outcome = self.node.commit_activation(uid, passed, failed, sample)
+                if isinstance(outcome, dict):
+                    passed = list(outcome.get("enabled", passed))
+                    failed = list(outcome.get("failed", failed))
+            except Exception:
+                if hasattr(self.node, "abort_activation"):
+                    self.node.abort_activation(uid, ids, job)
+                raise
             self.store.event(job, 1, 0, "enable", "verified", passed)
             return dict(enabled=passed, failed=failed)
