@@ -1,8 +1,8 @@
 {
   "name": "anqidock",
-  "title": "AnqiDock · AnqiCMS 分站管理",
-  "ps": "管理本机 AnqiCMS 分站，创建空库、目录与反代，只读核对导入结果并启用。",
-  "versions": "0.4.6",
+  "title": "AnqiDock",
+  "ps": "AnqiCMS 多站点管理，支持批量建站、核验启用与异常清理",
+  "versions": "0.4.7",
   "checks": "/www/server/panel/plugin/anqidock/anqidock_main.py",
   "author": "AnqiDock",
   "home": "https://www.anqicms.com/"
