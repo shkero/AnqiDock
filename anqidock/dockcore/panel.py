@@ -27,8 +27,55 @@ import time
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
-from . import live, probe, transfer
+from . import live, probe
 from .guard import Denied, canonical, digest, folder, identifier, require
+
+_ALLOWED_SCAN_DIRS = frozenset({"template", "public", ".well-known", "proxy_cache_dir", "cache", "logs", "data"})
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _scan_site_tree(root: Path) -> dict[str, Any]:
+    manifest: dict[str, str] = {}
+    exceptions: list[str] = []
+    root_real = os.path.realpath(root)
+    for entry in sorted(os.scandir(root), key=lambda e: e.name):
+        if entry.is_symlink():
+            exceptions.append(entry.name)
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            if entry.name in {"template", "public"}:
+                stack = [Path(entry.path)]
+                while stack:
+                    cur = stack.pop()
+                    for sub in sorted(os.scandir(cur), key=lambda e: e.name):
+                        if sub.is_symlink():
+                            exceptions.append(sub.name)
+                            continue
+                        if sub.is_dir(follow_symlinks=False):
+                            stack.append(Path(sub.path))
+                        elif sub.is_file(follow_symlinks=False):
+                            st = os.lstat(sub.path)
+                            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                                exceptions.append(sub.name)
+                                continue
+                            if not live._is_within_root(os.path.realpath(sub.path), root_real, allow_equal=False):
+                                exceptions.append(sub.name)
+                                continue
+                            rel = Path(sub.path).relative_to(root).as_posix()
+                            manifest[rel] = _sha256_file(Path(sub.path))
+            elif entry.name not in _ALLOWED_SCAN_DIRS:
+                exceptions.append(entry.name)
+    return {"manifest": manifest, "exceptions": exceptions}
 
 try:
     import grp
@@ -218,7 +265,7 @@ def _find_probe_asset(root: Path) -> Optional[tuple[str, str]]:
     _, _, rel, chosen = candidates[0]
     if not live._is_within_root(str(chosen.resolve()), str(pub_real), allow_equal=False):
         return None
-    sha = transfer.sha256_file(chosen)
+    sha = _sha256_file(chosen)
     return ("/" + rel, sha)
 
 
@@ -1056,8 +1103,8 @@ class PanelNode:
             return result("incomplete", "子库配置的模板包名包含非法路径字符。", 3)
 
         try:
-            content = transfer.scan(root_path)
-        except (OSError, ValueError, transfer.TransferError):
+            content = _scan_site_tree(root_path)
+        except (OSError, ValueError):
             return result("incomplete", "无法扫描网站目录内容，请核对权限和链接后重试。", 3, "unknown")
 
         if content["exceptions"]:
@@ -1921,7 +1968,7 @@ class PanelNode:
         )
         require(db_state == "ok", db_err or "无法读取分站配置")
         asset_info = _find_probe_asset(Path(phys_root))
-        scan = transfer.scan(Path(phys_root))
+        scan = _scan_site_tree(Path(phys_root))
         proxy = next((p for p in ctx["snap"].get("proxies", []) if p.get("id") == proxy_id), None)
 
         candidates: list[str] = []

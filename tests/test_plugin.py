@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 from anqidock import anqidock_main as plugin
 from anqidock.dockcore.ledger import Ledger
-from anqidock.dockcore.pairing import Gate
 from anqidock.dockcore.rpc import respond
 from scripts.build import build, verify, MANIFEST
 
@@ -231,14 +230,11 @@ assert sys.path == before and sys.modules["dockcore"] is None
                 self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(store.base.stat().st_mode & 0o777, 0o700)
             store.put("job/active", {"closed": False})
-            gate = Gate(store, "test")
-            gate.issue("uid", 1, 1024)
             blocked = subprocess.run(["sh", script, "uninstall"], capture_output=True)
             self.assertNotEqual(blocked.returncode, 0)
             self.assertTrue(script.is_file())
             store.put("job/active", {"closed": True})
             subprocess.run(["sh", script, "uninstall"], check=True, capture_output=True)
             self.assertFalse(plugin_dir.exists())
-            self.assertFalse(gate.windows())
             self.assertEqual(store.get("keep"), 123)
             self.assertEqual(sentinel.read_bytes(), b"site-data")

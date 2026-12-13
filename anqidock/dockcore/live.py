@@ -2159,7 +2159,30 @@ def _reconcile_site_directory(
             "issues": [f"站点目录扫描失败 ({display_root})"],
         }
 
-    from .transfer import _is_allowed_root_static_file, _is_excluded_filename
+    def _is_excluded_filename(name: str) -> bool:
+        low = name.lower()
+        return (
+            low == ".user.ini"
+            or low.endswith((".log", ".zip", ".rar", ".7z", ".tgz", ".tbz2", ".txz"))
+            or ".log." in low
+            or ".tar" in low
+            or ".sql" in low
+        )
+
+    def _is_allowed_root_static_file(name: str) -> bool:
+        low = name.lower()
+        if low in {
+            "robots.txt", "sitemap.xml", "sitemap_index.xml", "sitemap.txt",
+            "favicon.ico", "favicon.png", "favicon.svg", "apple-touch-icon.png",
+            "manifest.json", "site.webmanifest", "browserconfig.xml", "ads.txt",
+            "app-ads.txt", "humans.txt", "security.txt", "llms.txt",
+            "bingsiteauth.xml", "sogousiteverification.txt",
+            "shenma-site-verification.txt", "bytedance-verification.html",
+        }:
+            return True
+        return bool(
+            re.match(r"^(?:sitemap[-_a-z0-9]*\.(?:xml|txt)|[a-z0-9._-]+_verify_[a-z0-9._-]+\.(?:html|txt)|google[0-9a-f]{8,64}\.html|yandex_[0-9a-f]{8,64}\.html|mp_verify_[a-z0-9._-]+\.txt|[a-z0-9._-]*site[-_]?verification[a-z0-9._-]*\.(?:html|txt|xml))$", name, re.IGNORECASE)
+        )
 
     seen_dirs: dict[str, os.DirEntry[str]] = {}
     extra_files = False

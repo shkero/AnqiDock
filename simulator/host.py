@@ -1,14 +1,64 @@
 """An isolated control plane. Only paths under this host's private scratch tree are touched."""
 
+from contextlib import closing
+import hashlib
+import os
+from pathlib import Path
 import re
 import secrets
 import shutil
+import sqlite3
 from urllib.parse import urlsplit
 
-from anqidock.dockcore import probe, snapshot, transfer
+from anqidock.dockcore import probe
 from anqidock.dockcore.domains import normalize
 from anqidock.dockcore.guard import digest, folder, require
 from anqidock.dockcore.ledger import Ledger, private_dir
+
+
+def _seed_sqlite_site(db_path, domain, template="default", marker="site", blank=False, scheme="https"):
+    if db_path.exists():
+        db_path.unlink()
+    if blank:
+        db_path.touch(mode=0o600)
+        return
+    with closing(sqlite3.connect(str(db_path))) as conn, conn:
+        conn.execute("CREATE TABLE site_settings(setting_key TEXT PRIMARY KEY, setting_value TEXT)")
+        base_url = scheme + "://" + domain
+        for k, v in (("base_url", base_url), ("template_name", template), ("marker", marker)):
+            conn.execute("INSERT INTO site_settings VALUES(?,?)", (k, v))
+
+
+def _inspect_sqlite_site(db_path):
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        rows = dict(conn.execute("SELECT setting_key, setting_value FROM site_settings").fetchall())
+    base_url = rows["base_url"]
+    host = urlsplit(base_url).hostname or ""
+    return {
+        "base_url": base_url,
+        "domain": host,
+        "template": rows.get("template_name", ""),
+        "marker": rows.get("marker", "site"),
+        "digest": digest(rows),
+    }
+
+
+def _scan_lab_files(root):
+    manifest = {}
+    exceptions = []
+    total = 0
+    for p in sorted(Path(root).rglob("*")):
+        if p.is_symlink():
+            exceptions.append(p.name)
+            continue
+        if p.is_file():
+            rel = p.relative_to(root).as_posix()
+            if rel.startswith(("cache/", "logs/")) or rel == ".user.ini":
+                continue
+            data = p.read_bytes()
+            total += len(data)
+            manifest[rel] = hashlib.sha256(data).hexdigest()
+    return {"manifest": manifest, "exceptions": exceptions, "excluded": [], "public_excluded_archives": [], "bytes": total}
 
 NAMES = (
     "shanyu.cn",
@@ -171,14 +221,13 @@ class Host:
         (files / "robots.txt").write_text("User-agent: *", encoding="utf-8")
         (files / "logs/app.log").write_bytes(b"")
         if not (path / "data.db").exists():
-            snapshot.seed(
+            _seed_sqlite_site(
                 path / "data.db",
                 row["domain"],
                 "default",
                 marker,
                 blank=not fixture,
                 scheme=row["scheme"],
-                password=password,
             )
 
     @staticmethod
@@ -374,7 +423,7 @@ class Host:
             if not db.stat().st_size:
                 return result("waiting", "已检测到网站文件，数据库还没有业务表。" if files
                               else "文件和 SQL 待导入。")
-            info = snapshot.inspect_site(db)
+            info = _inspect_sqlite_site(db)
             site["template"] = info["template"]
             actual = info["base_url"]
             url = urlsplit(actual)
@@ -385,7 +434,7 @@ class Host:
                 return result("mismatch", "地址不一致，已暂停启用。请在外部核对后重新检查。")
             if not files:
                 return result("waiting", "已检测到业务表，请检查 template/ 和 public/ 的解压层级。")
-            content = transfer.scan(root)
+            content = _scan_lab_files(root)
             if content["exceptions"]:
                 return result("incomplete", "目录含链接或未核实内容，请核对后重试。", 3, "unknown")
             manifest = content["manifest"]
@@ -393,7 +442,7 @@ class Host:
                 return result("waiting", "未找到启用模板的首页文件，请检查解压层级。")
             if not any(p in manifest for p in ("public/static/site.css", "public/uploads/sample.bin")):
                 return result("waiting", "缺少可用于验站的静态资源。")
-        except (OSError, ValueError, snapshot.SnapshotError):
+        except (OSError, ValueError, KeyError, sqlite3.Error):
             return result("incomplete", "无法核实文件或业务表，请在导入完成后重试。", 1, "unknown")
         if ref.get("failed"):
             return result("failed", "验站未通过，反代仍停用。请核对入口和站点内容。")
@@ -409,7 +458,7 @@ class Host:
         stage["proxies"][str(row["reservation"]["proxy"])]["enabled"] = True
         try:
             return self.verify(uid, sid, state=stage)
-        except snapshot.SnapshotError:
+        except sqlite3.Error:
             raise ValueError("无法读取站点内容") from None
 
     def commit_activation(self, uid, passed, failed, sample):
@@ -457,7 +506,7 @@ class Host:
             issue(1, "数据库不存在")
         else:
             try:
-                actual = snapshot.inspect_site(self.volume(data["gen"]) / "data.db")
+                actual = _inspect_sqlite_site(self.volume(data["gen"]) / "data.db")
                 domain, template = actual["domain"], actual["template"]
                 if domain != s["domain"] or not template:
                     issue(1, "子库地址或模板不符")
@@ -532,9 +581,9 @@ class Host:
             and (base / "data.db").stat().st_nlink == 1,
             "站点路径或数据库文件异常",
         )
-        site = snapshot.inspect_site(base / "data.db")
+        site = _inspect_sqlite_site(base / "data.db")
         require(site["domain"] == record["domain"], "子库规范地址已变化")
-        files = transfer.scan(root)
+        files = _scan_lab_files(root)
         asset = (
             "public/uploads/sample.bin"
             if "public/uploads/sample.bin" in files["manifest"]
@@ -565,9 +614,9 @@ class Host:
         p = proxy_for(state, row, inst["port"])
         obs = self.resources(uid, sid)
         data_path = self.volume(candidate or obs["gen"])
-        site = snapshot.inspect_site(data_path / "data.db")
+        site = _inspect_sqlite_site(data_path / "data.db")
         if candidate:
-            manifest = transfer.scan(data_path / "files")["manifest"]
+            manifest = _scan_lab_files(data_path / "files")["manifest"]
             obs.update(
                 db_hash=site["digest"],
                 files_hash=digest(manifest),
@@ -654,7 +703,7 @@ class Host:
         require(not path.is_symlink() and not path.is_mount(), "拒绝链接或挂载点")
         if path.exists():
             require(meta["inode"] == [path.stat().st_dev, path.stat().st_ino], "目录身份已变化")
-            report = transfer.scan(path)
+            report = _scan_lab_files(path)
             require(
                 not report["exceptions"]
                 and digest(report["manifest"]) == meta["files_hash"]

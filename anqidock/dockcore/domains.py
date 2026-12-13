@@ -1,54 +1,83 @@
-"""Offline PSL matching, including exception, wildcard and private rules."""
+"""Lightweight stdlib domain normalization, batch derivation, and conflict checks.
+
+Compatible with Python 3.7 through Python 3.13+ using built-in `encodings.idna`.
+"""
 
 import re
-from functools import lru_cache
-from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import idna
-from .guard import Denied, require, folder, identifier
+from .guard import Denied, folder, identifier, require
+
+# Common multi-label public/platform suffixes where `<label>.<suffix>` is an apex site.
+# Every derived field (`hosts`, `db`, `dir`, `scheme`) remains editable in preview.
+_MULTI_PART_SUFFIXES = frozenset({
+    "com.cn", "net.cn", "org.cn", "gov.cn", "ac.cn", "edu.cn", "mil.cn",
+    "ah.cn", "bj.cn", "cq.cn", "fj.cn", "gd.cn", "gs.cn", "gx.cn", "gz.cn",
+    "ha.cn", "hb.cn", "he.cn", "hi.cn", "hk.cn", "hl.cn", "hn.cn", "jl.cn",
+    "js.cn", "jx.cn", "ln.cn", "mo.cn", "nm.cn", "nx.cn", "qh.cn", "sc.cn",
+    "sd.cn", "sh.cn", "sn.cn", "sx.cn", "tj.cn", "tw.cn", "xj.cn", "xz.cn",
+    "yn.cn", "zj.cn",
+    "co.uk", "org.uk", "me.uk", "ac.uk", "gov.uk", "net.uk",
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp", "ed.jp", "gr.jp", "lg.jp",
+    "com.hk", "org.hk", "net.hk", "edu.hk", "gov.hk", "idv.hk",
+    "com.tw", "org.tw", "net.tw", "edu.tw", "gov.tw", "idv.tw",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au",
+    "com.sg", "edu.sg", "gov.sg", "net.sg", "org.sg",
+    "com.my", "net.my", "org.my", "co.kr", "or.kr", "ne.kr",
+    "co.nz", "net.nz", "org.nz", "com.br", "net.br", "org.br",
+    "co.in", "net.in", "org.in", "co.za", "com.mx", "com.tr", "com.ru",
+    "github.io", "gitlab.io", "pages.dev", "vercel.app", "netlify.app",
+})
+_JP_PREF_CITIES = frozenset({
+    "chiba.jp", "fukuoka.jp", "hiroshima.jp", "kawasaki.jp", "kitakyushu.jp",
+    "kobe.jp", "kyoto.jp", "nagoya.jp", "niigata.jp", "okayama.jp", "osaka.jp",
+    "sagamihara.jp", "saitama.jp", "sapporo.jp", "sendai.jp", "shizuoka.jp",
+    "tokyo.jp", "yokohama.jp",
+})
+_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_TLD_RE = re.compile(r"^(?:[a-z]{2,24}|xn--[a-z0-9-]{2,59})$")
 
 
 def ascii_host(value):
-    require(isinstance(value, str) and 1 <= len(value) <= 512, "域名长度无效")
+    require(isinstance(value, str) and 1 <= len(value.strip()) <= 253, "域名长度无效")
+    raw = value.strip()
+    require(
+        not raw.endswith("..")
+        and ".." not in raw
+        and not re.search(r"[/\\:@\s\x00-\x20*?]", raw),
+        "域名格式无效",
+    )
+    if raw.endswith("."):
+        raw = raw[:-1]
+    require(bool(raw), "域名长度无效")
     try:
-        host = idna.encode(value, uts46=True, std3_rules=True).decode()
-        return host[:-1] if host.endswith(".") else host
+        host = raw.encode("idna").decode("ascii").lower()
     except UnicodeError:
         raise Denied("域名编码无效") from None
-
-
-@lru_cache(maxsize=1)
-def rules():
-    records = Path(__file__).with_name("public_suffix_list.dat").read_text("utf-8")
-    exact, wild, exceptions = set(), set(), set()
-    for entry in records.splitlines():
-        if not entry or entry.startswith("//"):
-            continue
-        if entry.startswith("!"):
-            exceptions.add(ascii_host(entry[1:]))
-        elif entry.startswith("*."):
-            wild.add(ascii_host(entry[2:]))
-        else:
-            exact.add(ascii_host(entry))
-    return exact, wild, exceptions
+    parts = host.split(".")
+    require(
+        len(parts) >= 2
+        and len(host) <= 253
+        and all(_LABEL_RE.match(p) for p in parts)
+        and bool(_TLD_RE.match(parts[-1])),
+        "请输入完整有效的域名",
+    )
+    return host
 
 
 def registered(host):
-    exact, wild, exceptions = rules()
     parts = host.split(".")
-    start = len(parts)
-    for i in range(len(parts)):
-        suffix = ".".join(parts[i:])
-        if suffix in exceptions:
-            start = i + 1
-            break
-        if suffix in exact:
-            start = min(start, i)
-        if suffix in wild and i:
-            start = min(start, i - 1)
-    require(0 < start < len(parts), "请使用公共后缀列表中可注册的完整域名")
-    return ".".join(parts[start - 1 :])
+    tail2 = ".".join(parts[-2:])
+    if tail2 in _JP_PREF_CITIES:
+        if len(parts) >= 3 and parts[-3] == "city":
+            return ".".join(parts[-3:])
+        require(len(parts) >= 4, "请使用可注册的完整域名")
+        return ".".join(parts[-4:])
+    if tail2 in _MULTI_PART_SUFFIXES:
+        require(len(parts) >= 3, "请使用可注册的完整域名")
+        return ".".join(parts[-3:])
+    require(len(parts) >= 2, "请使用可注册的完整域名")
+    return tail2
 
 
 def normalize(item):
@@ -109,7 +138,7 @@ def normalize(item):
 
 def conflicts(rows, inventory):
     """Mark both rows of an intra-batch collision, including account truncation."""
-    errors = [set() for row in rows]
+    errors = [set() for _ in rows]
     seen = {}
     for i, row in enumerate(rows):
         for kind, values, reason in (
@@ -133,10 +162,11 @@ def preview(items, inventory):
     require(type(items) is list and 1 <= len(items) <= 100, "每批请输入 1 至 100 个站点")
     rows, mapped = [], []
     for item in items:
-        # Retain good rows and defaults while reporting a bad edit at its source.
         supplied = {"url": item} if isinstance(item, str) else item
-        require(type(supplied) is dict and set(supplied) <= {"url", "db", "dir", "scheme", "hosts"},
-                "建站字段无效")
+        require(
+            type(supplied) is dict and set(supplied) <= {"url", "db", "dir", "scheme", "hosts"},
+            "建站字段无效",
+        )
         try:
             row = normalize(supplied.get("url"))
         except Denied as error:

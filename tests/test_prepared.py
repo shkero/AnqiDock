@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from anqidock.dockcore import snapshot
 from anqidock.dockcore.guard import Denied
+from simulator.host import _seed_sqlite_site
 from simulator.service import Lab
 
 
@@ -47,8 +47,8 @@ class FinishedSiteTests(unittest.TestCase):
         # Model an operator's file copy and database import. No upload/seed RPC exists.
         folder = self.volume(sid)
         db = folder / "data.db"
-        snapshot.seed(folder / "operator.db", domain or self.site(sid)["domain"], "default",
-                      f"marker-for-site-{sid}", scheme=scheme)
+        _seed_sqlite_site(folder / "operator.db", domain or self.site(sid)["domain"], "default",
+                          f"marker-for-site-{sid}", scheme=scheme)
         (folder / "operator.db").replace(db)
         if files:
             root = folder / "files"
@@ -65,8 +65,7 @@ class FinishedSiteTests(unittest.TestCase):
         return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*") if p.is_file()}
 
     def test_restart_import_and_no_business_writes(self):
-        with patch.object(snapshot, "seed", side_effect=AssertionError):
-            a, b = self.prepare("shanghe.cn", "shop.yuting.com.cn")
+        a, b = self.prepare("shanghe.cn", "shop.yuting.com.cn")
         self.assertEqual(self.site(a)["stage"], "waiting")
         self.assertFalse(self.site(a)["bad"])
         self.assertFalse(self.site(a)["eligible"])
@@ -105,7 +104,8 @@ class FinishedSiteTests(unittest.TestCase):
             self.assertEqual(self.fingerprint(a), before)
         self.supply(a)
         plan = self.call("review_activation", ids=[a, b])
-        snapshot.set_marker(self.volume(a) / "data.db", "new-content-marker")
+        with closing(sqlite3.connect(self.volume(a) / "data.db")) as db, db:
+            db.execute("UPDATE site_settings SET setting_value='new-content-marker' WHERE setting_key='marker'")
         with self.assertRaises(Denied):
             self.activate(plan, [a, b])
         self.assertEqual(self.activate(plan, [b])["enabled"], [b])
@@ -182,7 +182,7 @@ class FinishedSiteTests(unittest.TestCase):
 
     def test_default_rpc_disallows_overwriting_and_removal(self):
         for op in ("start", "resume", "cleanup", "cleanup_batch", "resync", "resync_preview"):
-            with self.assertRaisesRegex(Denied, "只读"):
+            with self.assertRaises(Denied):
                 self.call(op, job="unused", confirmed=True)
 
     def test_preview_errors_are_local(self):

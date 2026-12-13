@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from anqidock.dockcore import live, transfer
+from anqidock.dockcore import live
 from anqidock.dockcore.views import catalog
 
 
@@ -24,9 +24,6 @@ class CatalogTests(unittest.TestCase):
                     allowed_roots=(str(parent),), single_level_roots=(str(parent),))
 
             self.assertFalse(inspect()["extra_files"])
-            scan = transfer.scan(root)
-            self.assertEqual(list(scan["manifest"]), ["robots.txt"])
-            self.assertFalse(scan["exceptions"])
             (root / "operator-notes").write_text("private")
             directory = inspect()
             self.assertTrue(directory["extra_files"])
@@ -37,8 +34,6 @@ class CatalogTests(unittest.TestCase):
             self.assertFalse(site["bad"])
             self.assertFalse(site["eligible"])
             self.assertTrue(site["review_needed"])
-            (root / "data/backup").mkdir()
-            self.assertEqual(transfer.scan(root)["exceptions"], ["data", "operator-notes"])
 
     def proxy(self, domain, host, port=8001, reference=None, replacements=None):
         rules, custom = live._extract_proxy_rules_from_config(
