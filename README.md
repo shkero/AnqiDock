@@ -1,60 +1,50 @@
 # AnqiDock
 
-AnqiCMS 多站点管理的宝塔 Linux 单机个人插件，包名 `anqidock`，版本 `0.4.7`。
+AnqiCMS 多站点管理的宝塔 Linux 单机个人插件（包名 `anqidock`，版本 `0.4.7`），通过单一离线安装包同时兼容宝塔 Linux 面板 `10.0.2`（Python `3.7.16`）与 `13.2.0`（Python `3.13.14`），零第三方运行依赖。
 
-**`0.4.7` 采用「函数式核心 + 单一宝塔防腐层 + 验站后延迟入表」架构与四态静默微图标界面（单行工具栏、待上线准备区、内联展开式批量建站台、三图标悬停提示运行检查、四栏双列键值详情带、右侧宿主与操作记录滑出抽屉），支持宝塔网站与数据库双删后的主库残留记录一键确认清理，通过单一安装包同时兼容宝塔 Linux 面板 `10.0.2`（Python `3.7.16`）与 `13.2.0`（Python `3.13.14`），零内置第三方依赖。**
+插件面向已完成站点开发的模板开发者与管理员：负责巡检本机 AnqiCMS 实例与分站四端状态（主库 `websites`、分站 MySQL 库、宝塔原生反代、站点物理目录），为新分站幂等准备空库、独立账号、专属目录与开启态反代，在开发者手工上传成品文件并导入 SQL 后只读核验配置、合并重启一次共享 Go 实例并完成本机回环验站启用，同时支持缺失反代补建以及宝塔网站与数据库双删后的主库残留记录确认清理。
 
-| 入口 | 当前可以做什么 | 明确限制 |
-| --- | --- | --- |
-| 宝塔个人插件 ZIP | 当面板可导入 `public`、`database`、`mod.project.proxy.comMod`、`goModel` 与 `pymysql` 时开启单机写模式（`writable=True`）：扫描全机已占域名/库/账号/目录，幂等准备分站资源（空库、独立账号、目录及原生反代，准备期不向主库 `websites` 写入残缺记录、不在插件状态保存密码），只读核对开发者手工导入结果，合并重启一次 Go 实例完成本机回环验站与主库启用（异常自动摘除新增登记回退），支持「补建反代」以及宝塔网站与数据库均已删除后的「移除残留记录」；缺少面板运行模块时自动退回只读查看与预览 | 管理入口仅接受已登录、同源且通过 CSRF 检查的请求。每台服务器独立安装管理本机站点，不包含分布式或跨机迁移能力。所有分站业务数据库永久只读（仅 `SELECT`/`SHOW`），从不初始化表结构、导库、删库或删除磁盘文件 |
-| 本地演练服务器 | 直接复用生产 `PanelService` 与纯函数对账核心，在临时或标记目录演练巡检、新建空库与停用反代、手工导入核对、单站/批量启用、补建缺失反代与宿主/操作记录抽屉 | 使用本机轻量宝塔/MySQL 桩对象，仅绑定 `127.0.0.1` 回环地址 |
-| 自动化套件 | `test_reconcile` 纯函数表驱动测试、`test_baota_contract` 宝塔 `10.0.2` / `13.2.0` 真机脱敏夹具契约与 Python `3.7`–`3.13` 静态兼容性测试、`test_integration` 有状态中断恢复与邻站回滚测试、`test_plugin` 控制器鉴权与 Linux 安装卸载测试、Playwright 浏览器端到端回归 | 生产服务器仅执行零落盘只读核验；涉及建库、改反代、写主库与重启 Go 进程的破坏性副作用在本地有状态集成测试及授权隔离测试环境验证 |
+## 架构与安全不变量
 
-## 快速演练
+- **单机边界与分站库永久只读**：每台服务器独立安装管理本机站点，无跨机通信、跨机迁移、DNS/SSL 签发、模板上传器或 CMS 内容编辑能力；对所有分站业务库仅执行本机回环 `SELECT` / `SHOW`（强制 `local_infile=False` 与 `3s` 超时），绝不初始化表结构、自动改址、导库、删库或删除站点磁盘文件。
+- **验站后延迟入表与零密码旁路落盘**：准备阶段不在主库 `websites` 预写残缺记录（防止上游 AnqiCMS `InitWebsites` 在人工导入 SQL 前对空库自动建空白表），也不在 `/www/server/panel/data/anqidock/state.json`（目录 `0700`、文件 `0600`）保存任何数据库密码；站点目录限制在受控根目录（如 `/www/wwwroot`）下的单层真实目录（拒绝 `..` 与软链，以 `AnqiDock:<domain>` 备注标识自有待导入资源）；确认启用瞬间才从宝塔 `public.M('databases')` 即时读取对应库密组装写入 `websites`。
+- **未知绝不猜为缺失（`unknown` ≠ `bad`）**：主库或子库无权限（MySQL `1044/1045/1142`）、连接超时、面板表不可读、目录 `PermissionError`、HTTPS 站点反代未开本地 SSL（可能由前置网关卸载），或透传 `Host` 缺乏独立覆盖证据时，一律标为 `unknown` 并加锁保护（`protected=True`），严禁误判为缺失或孤儿资源；仅当宝塔网站与数据库均确证不存在时才允许确认移除主库残留记录。
+- **共享实例邻站保护**：单站或批量启用合并为一次 Go 进程重启，经 `127.0.0.1` 禁重定向回环探针校验目标站点与邻站摘要；若探针失败、串站或邻站异常，立即回退本次新增 `websites` 记录并停用对应反代。
+- **入口鉴权与生产零试写**：控制器仅接受已登录宝塔面板同源 `POST /plugin` 请求并校验会话 CSRF（缺少面板运行模块时自动退回只读预览）；生产服务器严禁执行破坏性试写。
 
-在项目根目录用 Python 3.9 或更高版本运行（实机插件后端本身兼容 Python `3.7`–`3.13`），无需安装第三方 Python 包：
+## 宝塔 `10.0.2` 与 `13.2.0` 宿主兼容要点
+
+`anqidock/dockcore/baota_acl.py` 通过单一防腐层与运行时能力探测抹平双版本差异，业务层零版本分支：
+
+- **Python 运行时跨度（`3.7.16` → `3.13.14`）**：全代码库遵循 Python `3.7` 语法子集（禁用 `:=`、`match`、`removeprefix` 等 `3.8+` 特性）且不引用 Python `3.13` 已移除标准库模块，由 `tests/test_baota_contract.py` AST 测试守卫。
+- **面板库密按需读取**：两个版本的 `public.M('databases')` 查询均自动解密返回明文字符串；只读巡检不查 `password` 列，仅在启用入表瞬间按库名读取。
+- **反代真实元数据与默认生成物**：创建反代后 `sites.project_config` 可能保留空白模板，防腐层优先读取 `/www/server/proxy_project/sites/<name>/<name>.json`；`comMod.create` 默认生成的 `proxy_cache_dir` 与 `.user.ini`（连同 `.well-known`）在目录检查白名单放行。
+- **反代启停能力探测**：`13.2.0` 提供 `comMod.main.set_site_stop(site_name, status)`（整数 `status`），`10.0.2` 无此方法，通过 `hasattr(proxy_obj, "set_site_stop")` 自动回退至 `panelSite().SiteStop` / `SiteStart`。
+- **Go 实例重启与启动探针**：统一显式调用 `stop_project`（忽略已停失败）+ `start_project`，规避 `10.0.2` 中 `restart_project` 在已停状态中止启动的问题；启动探针同时兼容 AnqiCMS `v3.8.6+` 的 `GET /__startup`（`phase=ready`）与 `v3.6.6` / `v3.8.0` 返回的 HTTP `404`。
+
+## 快速演练与构建
+
+在项目根目录用 Python 3.9+ 启动仅绑定 `127.0.0.1` 的本机演练服（复用生产 `PanelService` 与纯函数对账核心，默认退出自动清理临时目录）：
 
 ```sh
 python -m simulator --sites 26 --instances 1
-```
-
-打开 [本机演练界面](http://127.0.0.1:8765/)。服务仅绑定 IPv4 回环地址，默认退出时自动清理临时目录。使用 `--port 8766` 可更换端口；需要跨进程保留演练状态时可指定独立新子目录：
-
-```sh
 python -m simulator --sites 26 --instances 2 --state .run/demo
 ```
 
-1. 点击「新建分站」展开内联建站台，按行输入域名或网址（支持批量粘贴、中文域名及常见多级后缀如 `.com.cn` / `.co.uk`）。裸域默认推导 `www` 主域名并同时绑定裸域，网站目录带 `/www/wwwroot/` 内联前缀，宝塔网站与数据库备注自动取纯净裸域或独特二级域（如 `abc.com`、`ts.abc.com`）。
-2. 确认后幂等准备空库、独立账号、专属目录与宝塔原生反代（无需停用反代，便于直接配置 SSL 或重定向），顶部自动出现「待上线准备条」（提供空库与目录一键复制）。准备期间主库 `websites` 不写入记录，避免 AnqiCMS `InitWebsites` 在导入前对空库自动建表。
-3. 开发者自行放入成品文件并导入 SQL 后，切回页面自动刷新或点击「重新检查」。若 `base_url` 与目标地址不符则展示差异并阻断；核对通过后点击「核验并启用」或「批量启用 N」，插件从宝塔 `databases` 表即时读取对应库密写入 `websites`、合并重启一次 Go 实例并完成回环黑盒验站。
-
-## 构建与核验
-
-仓库随附确定性发布包 [anqidock.zip](dist/anqidock.zip)（约 199 KiB）与 [SHA-256 摘要](dist/anqidock.zip.sha256)。执行 `python scripts/build.py --check` 会在临时目录重新构建并逐字节校验。
+构建或逐字节校验确定性离线安装包 [dist/anqidock.zip](dist/anqidock.zip) 与 [dist/anqidock.zip.sha256](dist/anqidock.zip.sha256)：
 
 ```sh
 python scripts/build.py
 python scripts/build.py --check
 ```
 
-压缩包唯一根目录为 `anqidock/`，仅包含插件元数据、控制器、安装脚本、单机核心模块（`baota_acl`、`reconcile`、`probe`、`domains`、`state`、`guard`、`rpc`）与原生前端静态文件；不含任何第三方库、模拟器或测试文件。
-
-## 宝塔 `10.0.2` 与 `13.2.0` 兼容机制
-
-`anqidock/dockcore/baota_acl.py` 通过单一防腐层与**运行时能力探测**抹平两个版本的真实差异，业务层零版本分支：
-
-- **Python 运行时跨度（`3.7.16` → `3.13.14`）**：全代码库遵循 Python `3.7` 语法子集，不使用海象运算符 `:=`、`match`、`str.removeprefix` 等 `3.8+` 特性，同时不引用 Python `3.13` 已移除的标准库模块，由 `test_baota_contract` AST 测试强制守卫。
-- **反代启停能力探测**：`13.2.0` 的 `comMod.main` 提供 `set_site_stop(site_name, status)`（整数 `status` 参数）；`10.0.2` 的 `comMod.main` 无此方法，防腐层通过 `hasattr(proxy_obj, "set_site_stop")` 自动回退至 `panelSite().SiteStop` / `SiteStart`。
-- **反代真实元数据读取**：两个版本的 `sites.project_config` 在创建反代后均可能保留空白模板，防腐层优先读取 `/www/server/proxy_project/sites/<name>/<name>.json` 获取真实转发规则、SSL 与重定向配置。
-- **Go 实例重启与启动探测**：统一采用 `stop_project`（忽略已停状态）+ `start_project`，规避 `10.0.2` 中 `restart_project` 因进程未运行而中断启动的问题；启动探针同时兼容 AnqiCMS `v3.8.6+` 的 `GET /__startup` JSON 响应与 `v3.6.6` / `v3.8.0` 返回的 HTTP `404` 就绪响应。
-
 ## 安装、升级与卸载
 
-1. **安装**：保持全局面板 API 关闭，在宝塔「软件商店 → 第三方应用 → 导入插件」上传校验过的 `anqidock.zip`。安装脚本优先使用 `/www/server/panel/pyenv/bin/python`。
-2. **巡检与建站**：打开插件核对实例端口与分站状态（未知状态绝不判定为缺失）。新建分站准备资源后，按页面提示手工上传站点成品文件并导入 SQL，核验通过后确认启用。
-3. **升级与卸载**：相同插件名覆盖导入即可升级并保留 `/www/server/panel/data/anqidock`（`0700`）下的轻量 `state.json`（`0600`，不含任何数据库密码）。卸载仅移除 `/www/server/panel/plugin/anqidock` 插件代码，保留私有状态文件与全部站点目录、反代和数据库。
+1. **安装**：保持全局面板 API 关闭，在宝塔「软件商店 → 第三方应用 → 导入插件」上传校验过的 `dist/anqidock.zip`（安装脚本优先使用 `/www/server/panel/pyenv/bin/python`）。
+2. **建站与启用**：点击「新建分站」按行粘贴域名（裸域默认双绑裸域与 `www`，目录带 `/www/wwwroot/` 前缀，备注自动取纯净域名）准备资源；手工放入成品文件并导入 SQL 后返回重查（`base_url` 不符则阻断），核验通过后确认启用。
+3. **升级与卸载**：同名覆盖导入即可升级并保留 `/www/server/panel/data/anqidock/state.json`；卸载仅移除 `/www/server/panel/plugin/anqidock` 插件代码，保留私有状态文件与全部站点目录、反代和数据库。
 
-## 自动化验收
+## 自动化与隔离机验收
 
 ```sh
 python -B -m unittest discover -s tests -v
@@ -63,9 +53,8 @@ npx playwright install chromium
 python -B -m tests.browser
 ```
 
-## 维护文档
-
-- [四端对账、防腐层与兼容性契约](docs/live.md)
-- [重构进度与实机写入验收清单](docs/next-steps.md)
-- [版本验收记录与真机核验结果](docs/verification.md)
-- [产品边界定义](PRODUCT.md)
+首次在授权隔离的宝塔 `10.0.2` / `13.2.0` 测试主机验证破坏性写操作前，按序核对：
+1. 导入 `dist/anqidock.zip`，确认登录态、CSRF 校验与 `writable=True` 正常。
+2. 新建 1 个测试待导入分站，确认宝塔空库、`/www/wwwroot/<dir>` 目录及开启态原生反代均已就位，且主库 `websites` **未新增记录**。
+3. 手工放入测试模板文件并导入测试 SQL，重查确认进入「待启用」（改错测试库 `base_url` 时确认显示「地址不符」并阻断启用）。
+4. 点击「核验并启用」，确认主库 `websites` 新增 `status=1` 记录、共享 Go 实例仅合并重启一次，且目标分站与邻站访问均正常。

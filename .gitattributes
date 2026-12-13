@@ -1,6 +1,3 @@
 * text=auto eol=lf
 *.png binary
 *.zip binary
-design-assets/* -text
-anqi-bt-plugin*.md -text
-PRODUCT.md -text
