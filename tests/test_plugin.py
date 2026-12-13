@@ -66,7 +66,7 @@ class PanelControllerTests(unittest.TestCase):
         self.assertFalse(self.call()["ok"])
         self.request.headers["Origin"] = "https://panel.example.org"
 
-        for blocked_op in ("export", "apply", "review_activation", "activate", "recheck_site", "unknown_op"):
+        for blocked_op in ("export", "apply", "review_activation", "activate", "recheck_site", "remove_stale", "unknown_op"):
             self.request.form = {"op": blocked_op}
             res = self.call()
             self.assertFalse(res["ok"])

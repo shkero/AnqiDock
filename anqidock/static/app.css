@@ -31,6 +31,8 @@
 #anqidock .btn:hover:not(:disabled) { background:#f4f5f7 }
 #anqidock .btn.primary { background:#242529; color:white; border-color:#242529 }
 #anqidock .btn.primary:hover:not(:disabled) { background:#414349 }
+#anqidock .btn.danger-outline { color:var(--warn); border-color:#efb99d; background:#fffaf7 }
+#anqidock .btn.danger-outline:hover:not(:disabled) { background:#fff0e8 }
 #anqidock label.search { width:235px; padding:0 11px; color:#737981 }
 #anqidock :is(.text,a):hover:not(:disabled) { color:var(--accent) }
 #anqidock h2 { font-size:16px; font-weight:650 }
@@ -101,6 +103,8 @@
 #anqidock .pill[aria-pressed=false] { color:var(--ink) }
 #anqidock .pill.bad[aria-pressed=false] b { color:var(--warn) }
 #anqidock .text,#anqidock .todo[aria-pressed=false] b { color:var(--indigo) }
+#anqidock .text.danger { color:var(--warn); font-weight:550 }
+#anqidock .text.danger:hover:not(:disabled) { color:#9a3b0a; text-decoration:underline; text-underline-offset:3px }
 #anqidock label.search { background:#f8f9fc; width:clamp(145px,19cqw,255px) }
 #anqidock .search input { padding:0; width:100%; color:var(--ink); background:none; border:none }
 #anqidock .listing { display:flex; flex-direction:column; min-height:130px; flex:1 }
@@ -111,6 +115,7 @@
 #anqidock .data { min-height:62px; border-bottom:1px solid var(--line); cursor:pointer }
 #anqidock .data :is(.db,.path) { font:14px/1.5 Consolas,monospace; color:#344056 }
 #anqidock :is(.domain,.stage b) { font-size:16px; font-weight:650; color:#13171e }
+#anqidock .data .domain { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0 }
 #anqidock .data .path { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left }
 #anqidock .telemetry { gap:8px; color:#8a93a0; font-size:13px }
 #anqidock .telemetry .dot { width:6px; height:6px; margin-right:2px }
@@ -132,13 +137,17 @@
 #anqidock .inset h3 { display:flex; align-items:center; gap:6px; font-size:13.5px; font-weight:650; margin-bottom:10px; color:#181c23 }
 #anqidock .inset h3 span { font-weight:500; font-size:12.5px }
 #anqidock .inset h3 .i { width:14px; height:14px }
-#anqidock .inset .recheck-link { margin-left:auto; display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:500; color:#737c88; padding:2px 7px; border-radius:5px; transition:color .15s,background .15s }
+#anqidock .inset .head-tools { margin-left:auto; display:inline-flex; align-items:center; gap:4px }
+#anqidock .inset .recheck-link { display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:500; color:#737c88; padding:2px 7px; border-radius:5px; transition:color .15s,background .15s }
 #anqidock .inset .recheck-link .i { width:13px; height:13px }
 #anqidock .inset .recheck-link:hover { color:var(--ink); background:#ebeef4 }
+#anqidock .inset .recheck-link.danger { color:var(--warn) }
+#anqidock .inset .recheck-link.danger:hover:not(:disabled) { color:#9a3b0a; background:#ffece2 }
 #anqidock .inset dl { grid-template-columns:56px minmax(0,1fr); gap:7px 10px; font-size:12.5px; line-height:1.5; align-items:baseline }
 #anqidock .inset dt { color:#757e8a; font-size:12px; white-space:nowrap }
 #anqidock .inset dd { color:#1f252e; min-width:0 }
-#anqidock .inset .mono { font-family:Consolas,"SFMono-Regular",Menlo,monospace; font-size:12.5px }
+#anqidock .inset .mono, #anqidock .manifest .mono { font-family:Consolas,"SFMono-Regular",Menlo,monospace; font-size:12.5px }
+#anqidock .nowrap { white-space:nowrap }
 #anqidock .inset .copyable { display:inline-flex; align-items:center; gap:5px; max-width:100% }
 #anqidock .inset .copyable button { width:20px; height:20px; color:#86909c }
 #anqidock .diagnostics { grid-column:1/-1; padding:12px 16px 0; margin-top:10px; border-top:1px dashed #e2e6ee; color:var(--warn); font-size:12.5px }
@@ -152,6 +161,7 @@
 #anqidock .tag { font-size:12px; border:1px solid currentColor; padding:1px 6px; border-radius:5px; white-space:nowrap }
 #anqidock .tag.text { border-color:#c9d4ff; background:#edf1ff }
 #anqidock .tag.good { border-color:#c5e6dc; background:#f2fbf8 }
+#anqidock .tag.bad { color:var(--warn); border-color:#f5cab4; background:#fff4ee; font-weight:500 }
 #anqidock .progress { flex:1 1 420px; min-width:0; font-size:13px; text-align:center }
 #anqidock .guide { justify-content:space-evenly; text-align:left }
 #anqidock .guide>span { gap:5px; min-width:0; flex:none }

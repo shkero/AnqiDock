@@ -213,6 +213,101 @@ class ReconcileCoreTests(unittest.TestCase):
         with self.assertRaises(Denied):
             reconcile.repair_plan(dict(repairable, protected=True), 8001)
 
+    def test_stale_record_detection_and_safety_guards(self):
+        inst_meta = {
+            "id": "inst1",
+            "name": "anqi",
+            "port": 8001,
+            "main_db": "anqi_main",
+            "running": True,
+            "panel_go": {"id": 1, "enabled": True, "domains": []},
+        }
+        primary_row = {
+            "id": 1, "name": "Default", "root": "/www/wwwroot/anqi",
+            "status": 1, "parent": 0, "mysql_valid": True,
+            "db": "anqi_main", "db_user": "anqi_main", "db_host": "127.0.0.1",
+        }
+        deleted_row = {
+            "id": 2, "name": "www.old.example.cn", "root": "/www/wwwroot/old.example.cn",
+            "status": 1, "parent": 0, "mysql_valid": True,
+            "db": "old_db", "db_user": "old_db", "db_host": "127.0.0.1",
+        }
+        clean_snap = _base_snap(
+            proxies=[],
+            databases=[{"id": 100, "name": "anqi_main", "username": "anqi_main"}],
+        )
+        missing_dir = {"state": "bad", "exists": False, "invalid": False, "error": "站点目录不存在"}
+        db_1049 = {"state": "bad", "error": "MySQL 1049", "db_missing": True}
+        db_1045 = {"state": "unknown", "error": "MySQL 1045", "auth_denied": True}
+
+        for label, sub_db, d_info, exp_dir_check in (
+            ("mysql_1049_and_dir_deleted", db_1049, missing_dir, "bad"),
+            ("mysql_1045_dropped_user_and_dir_kept", db_1045, _ok_dir(), "ok"),
+        ):
+            with self.subTest(stale_case=label):
+                out = reconcile.reconcile_instance(
+                    inst_meta=inst_meta,
+                    main_db={"state": "ok", "rows": [primary_row, deleted_row]},
+                    subsite_dbs={1: _ok_sub(domain=""), 2: sub_db},
+                    dir_infos={1: _ok_dir(), 2: d_info},
+                    panel_snap=clean_snap,
+                )
+                self.assertEqual(out["evidence"], [])
+                view = reconcile.catalog({"instances": [out["instance"]]}, 100)["instances"][0]
+                site = next(s for s in view["sites"] if s["id"] == 2)
+                self.assertTrue(site["stale"])
+                self.assertFalse(site["protected"])
+                self.assertEqual(site["name"], "www.old.example.cn")
+                self.assertEqual(site["checks"], ["bad", "bad", "bad", exp_dir_check])
+                with self.assertRaises(Denied):
+                    reconcile.repair_plan(site, 8001)
+
+        # Strict negative guards: unknown / partial deletion / shared / parent / unclaimed ambiguous proxy MUST NOT be stale
+        orphan_proxy = {
+            "id": 99, "name": "mystery.cn", "path": "/www/wwwroot/mystery.cn", "ps": "",
+            "enabled": True, "domains": ["mystery.cn"], "meta_state": "ok",
+            "rules": [{"location": "/", "upstream_host": "127.0.0.1", "upstream_port": 8001, "proxy_host": "mystery.cn"}],
+            "ssl_enabled": False, "redirects": [], "custom_rules": False,
+        }
+        guard_cases = [
+            ("mysql_timeout_is_never_stale", deleted_row, {"state": "unknown", "error": "timeout", "auth_denied": False}, missing_dir, clean_snap),
+            ("panel_databases_unknown_is_never_stale", deleted_row, db_1049, missing_dir, dict(clean_snap, databases_state="unknown")),
+            ("panel_sites_unknown_is_never_stale", deleted_row, db_1049, missing_dir, dict(clean_snap, sites_state="unknown")),
+            ("db_still_in_baota_is_never_stale", deleted_row, db_1045, missing_dir, _base_snap(proxies=[], databases=[{"id": 100, "name": "anqi_main", "username": "anqi_main"}, {"id": 102, "name": "old_db", "username": "old_db"}])),
+            ("db_still_alive_in_mysql_is_never_stale", deleted_row, _ok_sub("www.old.example.cn"), _ok_dir(), clean_snap),
+            ("proxy_still_in_baota_by_domain_is_never_stale", deleted_row, db_1049, missing_dir, _base_snap(proxies=[dict(orphan_proxy, name="old.example.cn", domains=["old.example.cn"])], databases=clean_snap["databases"])),
+            ("proxy_still_in_baota_by_path_is_never_stale", dict(deleted_row, name="BrandName"), db_1049, missing_dir, _base_snap(proxies=[dict(orphan_proxy, path="/www/wwwroot/old.example.cn")], databases=clean_snap["databases"])),
+            ("nodomain_row_with_unclaimed_port_proxy_is_never_stale", dict(deleted_row, name="BrandOnly", root="/www/wwwroot/custom_brand"), db_1049, missing_dir, _base_snap(proxies=[orphan_proxy], databases=clean_snap["databases"])),
+            ("use_default_db_is_never_stale", dict(deleted_row, use_default=True), db_1049, missing_dir, clean_snap),
+        ]
+        for label, row_case, sub_db, d_info, snap_case in guard_cases:
+            with self.subTest(guard_case=label):
+                out = reconcile.reconcile_instance(
+                    inst_meta=inst_meta,
+                    main_db={"state": "ok", "rows": [primary_row, row_case]},
+                    subsite_dbs={1: _ok_sub(domain=""), 2: sub_db},
+                    dir_infos={1: _ok_dir(), 2: d_info},
+                    panel_snap=snap_case,
+                )
+                site = next(s for s in out["instance"]["sites"] if s["id"] == 2)
+                self.assertFalse(site["stale"])
+
+        # Pending site stale only when BOTH Baota proxy and Baota DB are gone
+        pending = {
+            "id": 100009, "uid": "inst1", "domain": "www.gone.cn", "scheme": "https",
+            "hosts": ["gone.cn", "www.gone.cn"], "db": "gone_cn", "dir": "gone.cn",
+            "root": "/www/wwwroot/gone.cn", "proxy_id": 88, "failed": False,
+        }
+        p_stale = reconcile.reconcile_pending_site(pending, 8001, clean_snap, missing_dir, {"state": "unknown"})
+        self.assertTrue(p_stale["stale"])
+        self.assertEqual(p_stale["stage"], "incomplete")
+        p_proxy_kept = reconcile.reconcile_pending_site(
+            pending, 8001,
+            _base_snap(proxies=[dict(orphan_proxy, id=88, domains=["gone.cn", "www.gone.cn"])], databases=clean_snap["databases"]),
+            missing_dir, {"state": "unknown"},
+        )
+        self.assertFalse(p_proxy_kept["stale"])
+
 
 if __name__ == "__main__":
     unittest.main()

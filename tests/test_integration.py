@@ -461,13 +461,57 @@ class StatefulIntegrationTests(unittest.TestCase):
 
         # Delete proxy of active site -> test missing-proxy repair!
         active_sub = next(s for s in svc.discover()["instances"][0]["sites"] if s["domain"] == "www.good.cn")
+        # Live site cannot be removed as stale
+        with self.assertRaises(Denied):
+            svc.remove_stale({"uid": uid, "site": active_sub["id"], "confirmed": True})
+
         h.sites[:] = [s for s in h.sites if s["id"] != active_sub["proxy_id"]]
         h.domains[:] = [d for d in h.domains if d["pid"] != active_sub["proxy_id"]]
+        # Missing proxy alone (DB still alive) MUST NOT allow stale removal!
+        with self.assertRaises(Denied):
+            svc.remove_stale({"uid": uid, "site": active_sub["id"], "confirmed": True})
+
         rep_plan = svc.issue_repair_plan(uid, active_sub["id"])
         rep_res = svc.execute_plan({"id": rep_plan["id"], "hash": rep_plan["hash"], "confirmed": True})
         self.assertEqual(rep_res[0]["domain"], "www.good.cn")
         repaired_sub = next(s for s in svc.discover()["instances"][0]["sites"] if s["id"] == active_sub["id"])
         self.assertEqual(repaired_sub["checks"], ["ok", "ok", "ok", "ok"])
+
+        # Delete BOTH Baota website and Baota database of www.good.cn -> remove residual main-DB record cleanly!
+        restarts_before = h.restarts
+        h.sites[:] = [s for s in h.sites if s["id"] != repaired_sub["proxy_id"]]
+        h.domains[:] = [d for d in h.domains if d["pid"] != repaired_sub["proxy_id"]]
+        h.databases[:] = [d for d in h.databases if d["name"] != "good_cn"]
+        del h.subsites["good_cn"]
+
+        stale_sub = next(s for s in svc.discover()["instances"][0]["sites"] if s["id"] == repaired_sub["id"])
+        self.assertTrue(stale_sub["stale"])
+        self.assertFalse(stale_sub["protected"])
+
+        removed = svc.remove_stale({"uid": uid, "site": repaired_sub["id"], "confirmed": True})
+        self.assertEqual(removed, {"id": repaired_sub["id"], "kind": "website"})
+        self.assertEqual(h.restarts, restarts_before)
+        self.assertEqual([r["name"] for r in h.websites], ["Default", "www.broken.cn"])
+        self.assertTrue((h.wwwroot / "good.cn/template/default/index.html").is_file())
+        self.assertEqual(svc.store.recent_audit()[0]["step"], "cleanup")
+        self.assertEqual(svc.store.recent_audit()[0]["phase"], "cleaned")
+        self.assertEqual(svc.store.recent_audit()[0]["detail"], "已从主库移除残留登记")
+
+        # Prepare a pending site, delete its Baota website & DB, and remove the stale pending entry
+        p_rows = preview(["abandoned.cn"], svc.inventory())
+        p_plan = svc.issue_prepare_plan(uid, p_rows)
+        p_res = svc.execute_plan({"id": p_plan["id"], "hash": p_plan["hash"], "confirmed": True})
+        p_id = p_res[0]["id"]
+        with self.assertRaises(Denied):
+            svc.remove_stale({"uid": uid, "site": p_id, "confirmed": True})
+        p_entry = svc.store.find_pending(uid, p_id)
+        h.sites[:] = [s for s in h.sites if s["id"] != p_entry["proxy_id"]]
+        h.domains[:] = [d for d in h.domains if d["pid"] != p_entry["proxy_id"]]
+        h.databases[:] = [d for d in h.databases if d["name"] != "abandoned_cn"]
+        del h.subsites["abandoned_cn"]
+        self.assertEqual(svc.remove_stale({"uid": uid, "site": p_id, "confirmed": True}), {"id": p_id, "kind": "pending"})
+        self.assertIsNone(svc.store.find_pending(uid, p_id))
+        self.assertEqual(svc.store.recent_audit()[0]["detail"], "已清理失效待办记录")
 
 
 if __name__ == "__main__":

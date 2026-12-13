@@ -192,7 +192,13 @@ class StateStore(object):
 
     @staticmethod
     def _event(row):
-        phases = {"prepare": "pending", "activate": "enabled", "repair": "repaired", "rollback": "rolled_back"}
+        phases = {
+            "prepare": "pending",
+            "activate": "enabled",
+            "repair": "repaired",
+            "rollback": "rolled_back",
+            "cleanup": "cleaned",
+        }
         step = row.get("step")
         if step not in phases:
             return None
@@ -203,15 +209,19 @@ class StateStore(object):
             return None
         # Never forward raw exception messages, SQL, legacy summaries or credentials.
         domain = str(row.get("domain") or "")
-        if not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", domain):
+        if not re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", domain):
             domain = ""
         detail = str(row.get("detail") or "")
-        if not re.fullmatch(r"空库 [a-zA-Z0-9_]{1,64} · (?:目录与|停用|暂停态)反代|恢复 :[0-9]{1,5} 宝塔原生反代", detail):
+        if not re.fullmatch(
+            r"空库 [a-zA-Z0-9_]{1,64} · (?:目录与|停用|暂停态)反代|恢复 :[0-9]{1,5} 宝塔原生反代|已从主库移除残留登记|已清理失效待办记录",
+            detail,
+        ):
             detail = {
                 "prepare": "分站资源已准备，等待导入",
                 "activate": "写入主库并刷新实例",
                 "repair": "已恢复宝塔原生反代",
                 "rollback": "验站未通过，已回退主库登记",
+                "cleanup": "已从主库移除残留登记",
             }[step]
         if phase == "failed":
             detail = "操作未完成，请重新检查"

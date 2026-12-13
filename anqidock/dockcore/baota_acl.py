@@ -217,10 +217,14 @@ def _extract_proxy_meta(meta):
     return {"rules": rules, "ssl_enabled": ssl_enabled, "redirects": redirects, "custom_rules": custom}
 
 
-def _classify_mysql_err(exc, db_name):
-    errno = None
+def _mysql_errno(exc):
     if getattr(exc, "args", None) and isinstance(exc.args[0], int):
-        errno = exc.args[0]
+        return exc.args[0]
+    return None
+
+
+def _classify_mysql_err(exc, db_name):
+    errno = _mysql_errno(exc)
     if errno == 1049:
         return "bad", "数据库 " + str(db_name) + " 不存在 (MySQL 1049)"
     if errno == 1146:
@@ -772,24 +776,27 @@ class PanelService(object):
             "templates_with_index": templates_with_index,
         }
 
-    def _connect_mysql(self, cfg, autocommit=True):
+    def _connect_mysql(self, cfg, autocommit=True, with_errno=False):
+        def ret(st, conn, err, code=None):
+            return (st, conn, err, code) if with_errno else (st, conn, err)
+
         db_name = str(cfg.get("database") or "").strip()
         user = str(cfg.get("user") or "").strip()
         password = str(cfg.get("password") or "")
         host = str(cfg.get("host") or "127.0.0.1").strip() or "127.0.0.1"
         if not db_name:
-            return "bad", None, "数据库名称为空"
+            return ret("bad", None, "数据库名称为空")
         if not reconcile.is_local_host(host):
-            return "bad", None, "拒绝连接非本机数据库地址"
+            return ret("bad", None, "拒绝连接非本机数据库地址")
         try:
             port = int(cfg.get("port") or DEFAULT_MYSQL_PORT)
             if not (1 <= port <= 65535):
-                return "bad", None, "数据库端口无效"
+                return ret("bad", None, "数据库端口无效")
         except (TypeError, ValueError):
-            return "bad", None, "数据库端口配置无效"
+            return ret("bad", None, "数据库端口配置无效")
         connect_fn = self.runtime.mysql_connect()
         if connect_fn is None:
-            return "unknown", None, "缺少 pymysql 模块，无法核对数据库"
+            return ret("unknown", None, "缺少 pymysql 模块，无法核对数据库")
         connect_host = "127.0.0.1" if host.lower() in ("", "localhost") else host.strip("[]")
         try:
             conn = connect_fn(
@@ -805,10 +812,10 @@ class PanelService(object):
                 autocommit=autocommit,
                 local_infile=False,
             )
-            return "ok", conn, None
+            return ret("ok", conn, None)
         except Exception as exc:
             st, reason = _classify_mysql_err(exc, db_name)
-            return st, None, reason
+            return ret(st, None, reason, _mysql_errno(exc))
 
     def _query_main_websites(self, mysql_cfg):
         st, conn, err = self._connect_mysql(mysql_cfg, autocommit=True)
@@ -881,9 +888,14 @@ class PanelService(object):
 
     def _query_subsite_readonly(self, sub_mysql):
         """Strictly read-only (`SHOW TABLES` & `SELECT`) inspection of a subsite database."""
-        st, conn, err = self._connect_mysql(sub_mysql, autocommit=True)
+        st, conn, err, errno = self._connect_mysql(sub_mysql, autocommit=True, with_errno=True)
         if st != "ok" or conn is None:
-            return {"state": st, "error": err}
+            return {
+                "state": st,
+                "error": err,
+                "auth_denied": errno in (1044, 1045),
+                "db_missing": errno == 1049,
+            }
         db_name = sub_mysql.get("database")
         cur = None
         try:
@@ -1749,20 +1761,35 @@ class PanelService(object):
             except Exception:
                 pass
 
-    def _delete_website_row(self, meta, website_id):
+    def _delete_website_row(self, meta, website_id, strict=False):
+        wid = int(website_id)
+        require(wid > 1, "默认主站记录受保护，禁止移除")
         st, conn, _ = self._connect_mysql(meta["mysql"], autocommit=False)
         if st != "ok" or conn is None:
+            if strict:
+                raise Denied("无法连接主库，移除残留记录失败")
             return
         cur = None
         try:
             cur = conn.cursor()
-            cur.execute("DELETE FROM websites WHERE id = %s AND id > 1", (int(website_id),))
+            cur.execute("DELETE FROM websites WHERE id = %s AND id > 1", (wid,))
+            if strict:
+                cur.execute("SELECT id, name, root_path, mysql, status, parent_id FROM websites ORDER BY id ASC")
+                still_there = any(
+                    int(r.get("id") or 0) == wid
+                    for r in _rows_as_dicts(cur, cur.fetchall(), ("id", "name", "root_path", "mysql", "status", "parent_id"))
+                )
+                require(not still_there, "主库残留记录移除后回读仍存在")
             conn.commit()
-        except Exception:
+        except Exception as exc:
             try:
                 conn.rollback()
             except Exception:
                 pass
+            if strict:
+                if isinstance(exc, Denied):
+                    raise
+                raise Denied("从主库移除残留记录失败") from None
         finally:
             if cur is not None:
                 try:
@@ -1773,6 +1800,52 @@ class PanelService(object):
                 conn.close()
             except Exception:
                 pass
+
+    def remove_stale(self, data):
+        """Remove a residual AnQiCMS `websites` row or pending record whose Baota site & DB are both deleted."""
+        require(self.writable, "当前环境不支持写入操作")
+        require(data.get("confirmed") is True, "请确认移除残留记录")
+        uid = data.get("uid")
+        require(isinstance(uid, str) and bool(uid.strip()), "实例标识无效")
+        sid = number(data.get("site"), 2, 2**32 - 1)
+
+        with self.store.lock(uid):
+            pending = self.store.find_pending(uid, sid)
+            disc = self.discover()
+            inst = next((x for x in disc.get("instances") or [] if x["id"] == uid), None)
+            require(inst is not None, "未找到目标实例")
+
+            if pending is not None:
+                p_site = next((s for s in inst.get("sites") or [] if s.get("stage") and int(s["id"]) == sid), None)
+                require(
+                    p_site is not None and p_site.get("stale") is True,
+                    "该待办分站仍有关联的宝塔网站或数据库，无法作为残留记录移除",
+                )
+                self.store.remove_pending(uid, sid)
+                self.store.audit(
+                    "cleanup", uid, sid, "cleaned",
+                    domain=str(pending.get("domain") or ""),
+                    detail="已清理失效待办记录",
+                )
+                return {"id": sid, "kind": "pending"}
+
+            meta, _, _ = self._resolve_instance_ctx(uid)
+            w_site = next((s for s in inst.get("sites") or [] if not s.get("stage") and int(s["id"]) == sid), None)
+            require(w_site is not None, "未找到该站点记录，可能已被移除")
+            require(
+                w_site.get("stale") is True and not w_site.get("protected"),
+                "该站点仍有关联的宝塔网站或数据库，或状态尚未确认，禁止直接移除主库记录",
+            )
+            self._delete_website_row(meta, sid, strict=True)
+            label = next(
+                (
+                    x for x in (w_site.get("domain"), w_site.get("name"), w_site.get("remark"), w_site.get("db"))
+                    if isinstance(x, str) and re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", x)
+                ),
+                "",
+            )
+            self.store.audit("cleanup", uid, sid, "cleaned", domain=label, detail="已从主库移除残留登记")
+            return {"id": sid, "kind": "website"}
 
     def _restart_and_wait(self, meta):
         panel_go = meta.get("panel_go")

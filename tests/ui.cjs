@@ -262,6 +262,32 @@ async function prepareAndEnable(browser) {
   await waitText(p,"写入主库并刷新实例");
   assert.equal(await p.locator(".ad-drawer li").first().locator(".tag").innerText(),"已启用");
   for (const row of samples) assert.deepEqual(fs.readFileSync(row.good_db), fs.readFileSync(row.db_file));
+  await p.keyboard.press("Escape");
+
+  // Verify deleted-in-Baota residual main-DB record detection & 1-click confirmed cleanup
+  await p.locator("[data-a=filter][data-id=bad]").click();
+  assert.equal(await p.locator(".grid.data").count(), 1);
+  const staleRow = p.locator(".grid.data").first();
+  assert((await staleRow.locator(".domain").innerText()).includes("site126.example.com"));
+  assert((await staleRow.locator(".domain .tag.bad").innerText()).includes("残留记录"));
+  assert.equal(await staleRow.locator(".t-icon.bad").first().getAttribute("data-tip"), "反代：宝塔站点已删除");
+  assert((await staleRow.locator(".operate").innerText()).includes("移除记录"));
+  await p.locator(".toast").waitFor({state:"hidden"});
+  await staleRow.click();
+  await waitText(p, "主库残留未清理");
+  assert.equal(await p.locator(".inset [data-a=removeStale]").count(), 1);
+  await shot(p, "05-stale-detail");
+  await staleRow.locator("[data-a=removeStale]").click();
+  await waitText(p, "移除主库残留记录");
+  await waitText(p, "site126_example_com");
+  await shot(p, "06-stale-modal");
+  await apply(p);
+  await waitText(p, "已移除残留记录");
+  assert.equal(await p.locator(".grid.data").count(), 0);
+  await click(p, "drawer");
+  await waitText(p, "清理残留");
+  await waitText(p, "已从主库移除残留登记");
+  assert.equal(await p.locator(".ad-drawer li").first().locator(".tag").innerText(), "已清理");
   await p.close();
 }
 

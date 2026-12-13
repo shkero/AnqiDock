@@ -12,7 +12,17 @@ from simulator.service import Lab
 
 
 def stage_operator_files(lab):
-    """Prepare 3 sites on instance #2 and stage good/wrong external SQL snapshots outside RPC."""
+    """Prepare 3 sites on instance #2, stage external SQL snapshots, and simulate 1 deleted-in-Baota residual site."""
+    # Simulate operator deleting site126.example.com's Baota website & database while forgetting main-DB `websites` cleanup
+    stale_proxy = next(s for s in lab.host.data["sites"] if s["name"] == "site126.example.com")
+    lab.host.data["sites"] = [s for s in lab.host.data["sites"] if s["id"] != stale_proxy["id"]]
+    lab.host.data["domains"] = [d for d in lab.host.data["domains"] if d["pid"] != stale_proxy["id"]]
+    lab.host.data["databases"] = [d for d in lab.host.data["databases"] if d["name"] != "site126_example_com"]
+    stale_db_file = lab.host.db_file("site126_example_com")
+    if stale_db_file.exists():
+        stale_db_file.unlink()
+    lab.host._save()
+
     state = lab.request("state")
     uid = next(i["id"] for i in state["instances"] if i["port"] == 8002)
     plan = lab.request("plan", {"uid": uid, "items": ["alpha.cn", "beta.cn", "gamma.cn"]})

@@ -365,6 +365,57 @@ def _remark(domain, root, *sources):
     return os.path.basename((root or "").rstrip("/")) or (domain[4:] if domain.startswith("www.") else domain)
 
 
+def _candidate_hosts(*raw_values):
+    out = set()
+    for raw in raw_values:
+        val = str(raw or "").strip()
+        if not val or "." not in val:
+            continue
+        if "://" in val:
+            parsed = parse_base_url(val)
+            h = parsed["host"] if parsed["ok"] else ""
+        else:
+            h = canon_host(val.split("/", 1)[0].split(":", 1)[0])
+        if h and "." in h and not is_local_host(h):
+            out.add(h)
+            if h.startswith("www.") and "." in h[4:]:
+                out.add(h[4:])
+            elif not h.startswith("www."):
+                out.add("www." + h)
+    return out
+
+
+def _index_panel_sites(panel_snap):
+    all_sites = (
+        list(panel_snap.get("proxies") or [])
+        + list(panel_snap.get("other_sites") or [])
+        + list(panel_snap.get("go_projects") or [])
+    )
+    paths = set()
+    hosts = set()
+    ids = set()
+    for bs in all_sites:
+        if bs.get("id") is not None:
+            ids.add(bs.get("id"))
+        pk = norm_path_key(bs.get("path") or "")
+        if pk:
+            paths.add(pk)
+        for d in bs.get("domains") or ():
+            ch = canon_host(d)
+            if ch:
+                hosts.add(ch)
+        nh = canon_host(bs.get("name") or "")
+        if nh and "." in nh:
+            hosts.add(nh)
+        ps_val = str(bs.get("ps") or "").strip()
+        if ps_val.startswith("AnqiDock:"):
+            ps_val = ps_val[len("AnqiDock:"):].strip()
+        ph = canon_host(ps_val)
+        if ph and "." in ph:
+            hosts.add(ph)
+    return paths, hosts, ids
+
+
 def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info):
     """Pure state derivation for a deferred-registration prepared subsite."""
     sid = int(pending["id"])
@@ -397,6 +448,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         "protect_reasons": [],
         "backup": {"status": "uncovered", "db_status": "uncovered", "site_status": "uncovered", "last_time": None, "detail": "待启用分站"},
         "db_registered": "ok",
+        "stale": False,
         "shared_db_user": False,
         "external_storage": False,
         "custom_proxy_rules": False,
@@ -419,6 +471,21 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         d for d in (panel_snap.get("databases") or [])
         if str(d.get("name") or "").strip().lower() == db_name.lower()
     ]
+    if len(db_rows) == 0 and sub_db_info.get("state") != "ok":
+        bt_paths, bt_hosts, bt_ids = _index_panel_sites(panel_snap)
+        root_key = norm_path_key(root_path)
+        cand_hosts = {canon_host(h) for h in hosts if canon_host(h)} | _candidate_hosts(domain, os.path.basename((root_path or "").rstrip("/\\")))
+        site_gone = (
+            (not pending.get("proxy_id") or pending.get("proxy_id") not in bt_ids)
+            and not (root_key and root_key in bt_paths)
+            and not (cand_hosts & bt_hosts)
+        )
+        if site_gone:
+            site["db_registered"] = "bad"
+            site["proxy_id"] = None
+            site["stale"] = True
+            site["checks"] = ["bad", "bad", "bad", "ok" if (dir_info.get("state") == "ok" and dir_info.get("exists") and not dir_info.get("invalid")) else "bad"]
+            return finish("incomplete", "宝塔中的对应网站与数据库均已删除，可移除此条待办记录。", 1, "bad")
     if len(db_rows) != 1 or str(db_rows[0].get("username") or "").strip().lower() != db_name.lower():
         site["db_registered"] = "bad"
         return finish("incomplete", "宝塔数据库登记或同名账号缺失，请核对资源。", 1, "bad")
@@ -529,6 +596,14 @@ def reconcile_instance(
 
     rows = list(main_db.get("rows") or [])
     valid_ids = {int(r["id"]) for r in rows}
+    parent_ids = {int(r.get("parent") or 0) for r in rows if int(r.get("parent") or 0) > 0}
+    main_db_name = str(inst_meta.get("main_db") or "").strip().lower()
+    panel_tables_ok = (
+        panel_snap.get("sites_state") == "ok"
+        and panel_snap.get("domains_state") == "ok"
+        and panel_snap.get("databases_state") == "ok"
+    )
+    bt_paths, bt_hosts, _ = _index_panel_sites(panel_snap) if panel_tables_ok else (set(), set(), set())
 
     db_counts = {}
     user_counts = {}
@@ -553,7 +628,8 @@ def reconcile_instance(
 
     sites = []
     claimed_proxy_ids = set()
-    any_unknown_db = False
+    unknown_db_sids = set()
+    stale_candidates = {}
 
     for r in sorted(rows, key=lambda item: int(item["id"])):
         sid = int(r["id"])
@@ -618,7 +694,7 @@ def reconcile_instance(
             checks = ["ok", main_db["state"], "ok", "ok"]
         elif sub.get("state") == "unknown":
             checks[1] = "unknown"
-            any_unknown_db = True
+            unknown_db_sids.add(sid)
             issues.append(sub.get("error") or "子库无法连接或无读取权限")
         elif sub.get("state") == "bad" or sub.get("empty") or sub.get("missing_core") or sub.get("missing_system"):
             checks[1] = "bad"
@@ -719,11 +795,40 @@ def reconcile_instance(
             or d_info.get("invalid")
         )
 
+        db_missing = bool(sub.get("db_missing")) or (
+            sub.get("state") == "bad" and "1049" in str(sub.get("error") or "")
+        )
+        db_dead = db_missing or (sub.get("state") == "unknown" and bool(sub.get("auth_denied")))
+        if (
+            panel_tables_ok
+            and sid > 1
+            and not host_only
+            and parent_id == 0
+            and sid not in parent_ids
+            and not shared_db
+            and not shared_root
+            and not shared_user
+            and not r.get("use_default")
+            and bool(db_name)
+            and r.get("mysql_valid", True)
+            and db_name.lower() != main_db_name
+            and len(matches) == 0
+            and db_dead
+            and proxy_id is None
+            and d_info.get("state") != "unknown"
+            and not d_info.get("invalid")
+        ):
+            root_key = norm_path_key(root_path)
+            cand_hosts = _candidate_hosts(r.get("name"), os.path.basename((root_path or "").rstrip("/\\")))
+            if not (root_key and root_key in bt_paths) and not (cand_hosts & bt_hosts):
+                stale_candidates[sid] = (cand_hosts, bool(d_info.get("exists")))
+
         proxy_ps = next((p.get("ps") for p in panel_snap.get("proxies", [])
                          if proxy_id is not None and p.get("id") == proxy_id), "")
         db_ps = matches[0].get("ps") if len(matches) == 1 else ""
         sites.append({
             "id": sid,
+            "name": str(r.get("name") or "").strip(),
             "remark": _remark(domain, root_path, proxy_ps, db_ps),
             "host_only": host_only,
             "domain": domain,
@@ -743,6 +848,7 @@ def reconcile_instance(
             "scheme": scheme,
             "backup": backup,
             "db_registered": db_registered,
+            "stale": False,
             "use_default_db_auth": bool(r.get("use_default")),
             "shared_db_user": shared_user,
             "shared_db": shared_db,
@@ -758,13 +864,37 @@ def reconcile_instance(
             claimed_proxy_ids.add(p_site["proxy_id"])
         sites.append(p_site)
 
-    # Guard unclaimed proxies pointing to this port when any subsite DB is `unknown`
+    # Unclaimed proxies pointing to this port (or with unreadable proxy metadata)
     unclaimed_on_port = [
         p for p in (panel_snap.get("proxies") or [])
         if p.get("id") not in claimed_proxy_ids
         and any(r.get("upstream_port") == port and is_local_host(r.get("upstream_host") or "") for r in (p.get("rules") or []))
     ]
-    if unclaimed_on_port and any_unknown_db:
+    unclaimed_ambiguous = bool(unclaimed_on_port) or any(
+        p.get("id") not in claimed_proxy_ids and p.get("meta_state") == "unknown"
+        for p in (panel_snap.get("proxies") or [])
+    )
+
+    for s in sites:
+        if s.get("stage"):
+            continue
+        cand = stale_candidates.get(s["id"])
+        if cand is None:
+            continue
+        cand_hosts, dir_exists = cand
+        if not cand_hosts and unclaimed_ambiguous:
+            continue
+        unknown_db_sids.discard(s["id"])
+        s["stale"] = True
+        s["checks"] = ["bad", "bad", "bad", "ok" if (dir_exists and s["checks"][3] == "ok") else "bad"]
+        stale_issues = ["宝塔面板中的对应网站与数据库均已删除，主库仍保留残留记录"]
+        if dir_exists:
+            stale_issues.append("磁盘目录仍在，移除记录不会删除现有文件")
+        s["issues"] = stale_issues
+        s["protect_reasons"] = []
+        s["protected"] = False
+
+    if unclaimed_on_port and unknown_db_sids:
         evidence.append("因存在未完成核对的子库，指向 :" + str(port) + " 的未匹配反代严禁判定为孤儿反代")
 
     return {
@@ -841,6 +971,7 @@ def catalog(discovery, now):
                 k: record.get(k)
                 for k in (
                     "id",
+                    "name",
                     "domain",
                     "remark",
                     "host_only",
@@ -859,6 +990,7 @@ def catalog(discovery, now):
                     "custom_proxy_rules",
                     "shared_db_user",
                     "db_registered",
+                    "stale",
                     "protect_reasons",
                     "external_storage",
                     "upstream_port",
@@ -868,6 +1000,7 @@ def catalog(discovery, now):
                     "progress",
                 )
             }
+            row["stale"] = bool(row.get("stale"))
             row["todo"] = row["stage"] in ("waiting", "ready", "mismatch", "failed", "incomplete")
             row["bad"] = "bad" in (row["checks"] or ())
             row["unknown"] = "unknown" in (row["checks"] or ())
@@ -877,7 +1010,7 @@ def catalog(discovery, now):
             sites.append(row)
         inst["sites"] = sorted(
             sites,
-            key=lambda s: (s["id"] == 1, not s["bad"], not s["unknown"], not s["todo"], s["id"]),
+            key=lambda s: (s["id"] == 1, not s["bad"], not s["stale"], not s["unknown"], not s["todo"], s["id"]),
         )
         instances.append(inst)
     return {

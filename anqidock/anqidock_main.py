@@ -130,8 +130,8 @@ def _dispatch(op, data, service=None):
         return dict(base, audit=svc.store.recent_audit(), **reconcile.catalog(disc, now))
 
     require(
-        op in ("state", "poll", "discover", "plan", "apply", "recheck_site", "review_activation", "activate"),
-        "仅支持本机站点检查、建站准备、导入核对与反代启用",
+        op in ("state", "poll", "discover", "plan", "apply", "recheck_site", "review_activation", "activate", "remove_stale"),
+        "仅支持本机站点检查、建站准备、导入核对、反代启用与残留记录清理",
     )
     base = {"mode": "panel", "writable": True, "now": now, "jobs": [], "windows": []}
     if op == "poll":
@@ -139,6 +139,8 @@ def _dispatch(op, data, service=None):
     if op == "recheck_site":
         svc.recheck(data["uid"], number(data["site"], 2, 2**32 - 1))
         return dict(base, audit=svc.store.recent_audit(), **reconcile.catalog(svc.discover(), now))
+    if op == "remove_stale":
+        return svc.remove_stale(data)
     if op == "apply":
         return svc.execute_plan(data)
     if op == "review_activation":

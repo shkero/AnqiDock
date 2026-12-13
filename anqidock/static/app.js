@@ -21,7 +21,8 @@
     `<label class="field">${esc(label)}<input id="ad-${id}" type="${type}" value="${esc(value)}" autocomplete="off" ${extra}></label>`;
   const field = id => $("#ad-"+id);
   const value = id => field(id)?.value.trim() || "";
-  const stepText = {prepare:"准备分站", repair:"补建反代", activate:"启用分站", rollback:"回退保护"};
+  const stepText = {prepare:"准备分站", repair:"补建反代", activate:"启用分站", rollback:"回退保护", cleanup:"清理残留"};
+  const siteTitle = s => s.domain || (s.stale ? ([s.name, s.remark].find(x => x && x.includes(".")) || s.name || s.remark) : "") || "地址未确认";
 
   async function rpc(op, data={}) {
     let response;
@@ -71,7 +72,7 @@
   }
   const filtered = () => (instance()?.sites || []).filter(s => {
     const {filter, query} = context();
-    return s.id !== 1 && (filter === "all" || s[filter]) && (s.domain + " " + s.db).toLowerCase().includes(query.trim().toLowerCase());
+    return s.id !== 1 && (filter === "all" || s[filter]) && (siteTitle(s) + " " + (s.name || "") + " " + s.db).toLowerCase().includes(query.trim().toLowerCase());
   });
   function remember() {
     if ($(".scroller")) context().scroll = $(".scroller").scrollTop;
@@ -172,30 +173,38 @@
     const labels = {waiting:"待导入",ready:"待启用",mismatch:"地址不符",failed:"验站未通过",incomplete:"待核对"};
     const folded = foldable && context().folded?.has(s.id);
     const waiting = s.stage==="waiting", ready = activatable(s);
-    let body = `<div>目标地址 ${esc(s.target_url)}　库内地址 ${esc(s.actual_url||"未读取")}<p class="bad">${esc(s.progress)}</p></div>`;
+    let body = s.stale ? `<p class="bad">${esc(s.progress)}</p>` :
+      `<div>目标地址 ${esc(s.target_url)}　库内地址 ${esc(s.actual_url||"未读取")}<p class="bad">${esc(s.progress)}</p></div>`;
     if (waiting) body = `<div class="guide"><span><i>1</i> 空库 ${copy(s.db,"数据库")}</span><span><i>2</i> 目录 ${copy(s.root,"站点目录")}</span><span><i>3</i> 导完文件与 SQL 后核验</span></div>
       ${s.progress && s.progress!=="文件和 SQL 待导入。"?`<p>${esc(s.progress)}</p>`:""}`;
     if (ready) body = `${icon("tick")} 地址核对一致（${esc(s.actual_url)}） · 模板 ${esc(s.template)}`;
-    const title = `<b>${esc(s.domain)}</b><span class="tag ${waiting||ready?"text":"bad"}">${labels[s.stage]}</span>`;
+    const title = `<b>${esc(s.domain)}</b><span class="tag ${waiting||ready?"text":"bad"}">${s.stale?"残留待办":labels[s.stage]}</span>`;
     return `<article class="stage ${s.stage}"><div>${foldable?btn("fold",icon(folded?"right":"down")+title,"inline",`data-id="${s.id}" aria-expanded="${!folded}"`):`<div class="inline">${title}</div>`}
       ${waiting&&!folded?`<small>备注 ${esc(s.remark)}</small>`:""}</div>
       <div class="progress" ${folded?"hidden":""}>${body}</div><div class="actions">${recheck(s)}
+      ${s.stale&&state.writable?btn("removeStale","移除记录","btn danger-outline",`data-id="${s.id}" ${disabled(stale)}`):""}
       ${ready&&state.writable?btn("readySite","核验并启用","btn primary",`data-id="${s.id}" ${disabled(stale||!instance().running)}`):""}</div></article>`;
   }
 
   function telemetry(s) {
     const [reg, db, proxy, dir] = s.checks;
     const dbState = [reg,db].includes("bad")?"bad":[reg,db].includes("unknown")?"unknown":"ok";
-    let proxyTip = "反代：正常";
-    if (proxy==="unknown") proxyTip = "反代："+(s.issues?.some(x=>x.includes("透传"))?"透传 Host 待核验":"状态待核实");
-    else if (proxy==="bad") {
-      proxyTip = !s.proxy_id && !s.protected ? "反代：缺少宝塔反代" :
-        (s.upstream_port && s.upstream_port!==instance().port) ? "反代：上游端口不符" :
-        s.issues?.includes("Host 不符") ? "反代：Host 不符" : "反代：配置异常";
+    let proxyTip = "反代：正常", dbTip, dirTip;
+    if (s.stale) {
+      proxyTip = "反代：宝塔站点已删除";
+      dbTip = "数据库：宝塔数据库已删除（主库残留登记）";
+      dirTip = dir==="ok" ? "目录：磁盘目录仍在（移除记录不删文件）" : "目录：站点目录已删除";
+    } else {
+      if (proxy==="unknown") proxyTip = "反代："+(s.issues?.some(x=>x.includes("透传"))?"透传 Host 待核验":"状态待核实");
+      else if (proxy==="bad") {
+        proxyTip = !s.proxy_id && !s.protected ? "反代：缺少宝塔反代" :
+          (s.upstream_port && s.upstream_port!==instance().port) ? "反代：上游端口不符" :
+          s.issues?.includes("Host 不符") ? "反代：Host 不符" : "反代：配置异常";
+      }
+      dbTip = dbState==="ok" ? "数据库：正常" : dbState==="unknown" ? "数据库：连接或权限待核实" :
+        reg==="bad" ? "主库登记：异常" : "数据库：异常";
+      dirTip = dir==="ok" ? "目录：正常" : dir==="unknown" ? "目录：权限待核实" : "目录：缺少模板或路径异常";
     }
-    const dbTip = dbState==="ok" ? "数据库：正常" : dbState==="unknown" ? "数据库：连接或权限待核实" :
-      reg==="bad" ? "主库登记：异常" : "数据库：异常";
-    const dirTip = dir==="ok" ? "目录：正常" : dir==="unknown" ? "目录：权限待核实" : "目录：缺少模板或路径异常";
     const parts = [["globe",proxy,proxyTip],["database",dbState,dbTip],["folder",dir,dirTip]];
     const label = parts.filter(x=>x[1]!=="ok").map(x=>x[2]).join("；")||"运行检查正常：反代、数据库、目录已就绪";
     return `<div class="telemetry" aria-label="${esc(label)}" role="group"><i class="dot ${s.bad?"fault":s.unknown?"off":""}"></i>
@@ -203,13 +212,14 @@
   }
 
   function siteRow(s) {
-    const open = context().open.has(s.id);
-    const repair = !s.protected && !s.proxy_id && s.checks.join()==="ok,ok,bad,ok";
-    const expand = btn("expand",(repair?"":open?"收起":"详情")+icon(open?"up":"down"),"inline",
-      `id="ad-row-${s.id}" data-id="${s.id}" aria-label="${open?"收起":"详情"} ${esc(s.domain||s.db)}" aria-expanded="${open}"`);
+    const open = context().open.has(s.id), title = siteTitle(s);
+    const repair = !s.protected && !s.stale && !s.proxy_id && s.checks.join()==="ok,ok,bad,ok";
+    const cleanup = s.stale && state.writable;
+    const expand = btn("expand",(repair||cleanup?"":open?"收起":"详情")+icon(open?"up":"down"),"inline",
+      `id="ad-row-${s.id}" data-id="${s.id}" aria-label="${open?"收起":"详情"} ${esc(title||s.db)}" aria-expanded="${open}"`);
     return `<div class="grid data ${s.bad?"problem":""} ${open?"expanded":""}" data-a="expand" data-id="${s.id}">
-      <b class="domain">${esc(s.domain||"地址未确认")}</b><span class="db">${esc(s.db)}</span><span class="path" title="${esc(s.root)}"><bdi dir="ltr">${esc(s.root)}</bdi></span>
-      ${telemetry(s)}<div class="operate">${repair?btn("repair",state.writable?"补建反代":"预览补建","text",`data-id="${s.id}" ${disabled(stale)}`):""}${expand}</div>
+      <b class="domain">${esc(title)}${s.stale?'<span class="tag bad">残留记录</span>':""}</b><span class="db">${esc(s.db)}</span><span class="path" title="${esc(s.root)}"><bdi dir="ltr">${esc(s.root)}</bdi></span>
+      ${telemetry(s)}<div class="operate">${repair?btn("repair",state.writable?"补建反代":"预览补建","text",`data-id="${s.id}" ${disabled(stale)}`):cleanup?btn("removeStale","移除记录","text danger",`data-id="${s.id}" ${disabled(stale)}`):""}${expand}</div>
       </div>${open?detail(s):""}`;
   }
 
@@ -219,17 +229,18 @@
     const bk = s.backup?.status;
     const backup = bk==="ok" ? (s.backup?.db_status==="ok"&&s.backup?.site_status==="ok"?"库与目录已覆盖":"已覆盖") :
       bk==="failed" ? '<span class="bad">最近备份失败</span>' : bk==="uncovered" ? "未配置备份" : "待核实";
-    const upstream = s.upstream_port && s.upstream_port!==instance().port ?
+    const upstream = s.stale ? "宝塔站点已删除" : s.upstream_port && s.upstream_port!==instance().port ?
       `<span class="bad">127.0.0.1:${esc(s.upstream_port)}（端口不符）</span>` :
       `${s.scheme==="http"?"HTTP":"HTTPS"} → 127.0.0.1:${esc(s.upstream_port||instance().port)}`;
-    const recheckBtn = btn("recheckSite",icon("refresh")+"重检","recheck-link",`id="ad-check-${s.id}" data-id="${s.id}" aria-label="重新检查 ${esc(s.domain||s.db)}"`);
+    const removeBtn = s.stale && state.writable ? btn("removeStale","移除记录","recheck-link danger",`data-id="${s.id}" ${disabled(stale)}`) : "";
+    const recheckBtn = btn("recheckSite",icon("refresh")+"重检","recheck-link",`id="ad-check-${s.id}" data-id="${s.id}" aria-label="重新检查 ${esc(siteTitle(s)||s.db)}"`);
     const row = (k,v,cls="") => `<dt>${k}</dt><dd${cls?` class="${cls}"`:""}>${v}</dd>`;
     const notes = [...new Set([...(s.issues||[]),...(s.protect_reasons||[])])];
     return `<div class="inset" data-detail="${s.id}">
-      <section>${heading("反代入口",proxy,"已启用")}<dl>${row("绑定域名",esc(s.hosts?.join("、")||"未确认"))}${row("回源 Host",esc(s.proxy_host||"未确认"),"mono")}${row("转发目标",upstream,"mono")}</dl></section>
-      <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(s.actual_url||(s.scheme&&s.domain?s.scheme+"://"+s.domain:"未读取")),"mono")}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
-      <section>${heading("站点目录",dir)}<dl>${row("目录路径",copy(s.root,"站点目录"),"mono")}${row("当前模板",esc(s.template||"未读取"),"mono")}${row("面板备注",esc(s.remark||"—"))}</dl></section>
-      <section>${heading("主库与备份",reg,"已接入",recheckBtn)}<dl>${row("实例登记",reg==="ok"?"已写入主库":reg==="bad"?'<span class="bad">主库登记异常</span>':"登记待核实")}${row("定时备份",backup)}</dl></section>
+      <section>${heading("反代入口",proxy,"已启用")}<dl>${row("绑定域名",esc(s.stale?"已在宝塔删除":(s.hosts?.join("、")||"未确认")))}${row("回源 Host",esc(s.stale?"—":(s.proxy_host||"未确认")),"mono")}${row("转发目标",upstream,s.stale?"":"mono")}</dl></section>
+      <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(s.stale?"宝塔数据库已删除":(s.actual_url||(s.scheme&&s.domain?s.scheme+"://"+s.domain:"未读取"))),s.stale?"":"mono")}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
+      <section>${heading("站点目录",dir)}<dl>${row("目录路径",copy(s.root,"站点目录"),"mono")}${row("当前模板",esc(s.stale?(dir==="ok"?"磁盘目录仍在":"目录已删除"):(s.template||"未读取")),s.stale?"":"mono")}${row("面板备注",esc(s.remark||"—"))}</dl></section>
+      <section>${heading("主库与备份",reg,"已接入",`<span class="head-tools">${removeBtn}${recheckBtn}</span>`)}<dl>${row("实例登记",reg==="ok"?"已写入主库":s.stale?'<span class="bad">主库残留未清理</span>':reg==="bad"?'<span class="bad">主库登记异常</span>':"登记待核实")}${row("定时备份",backup)}</dl></section>
       ${notes.length?`<p class="diagnostics">${notes.map(esc).join(" · ")}</p>`:""}</div>`;
   }
 
@@ -273,7 +284,7 @@
   function openDrawer(trigger) {
     drawerTrigger=trigger;
     const i=instance(), count=i.sites.filter(s=>s.id!==1&&!s.todo&&s.proxy_id).length;
-    const phases={pending:"待导入",enabled:"已启用",repaired:"已修复",rolled_back:"已回退",failed:"未完成"};
+    const phases={pending:"待导入",enabled:"已启用",repaired:"已修复",rolled_back:"已回退",cleaned:"已清理",failed:"未完成"};
     const entries=(state.audit||[]).map(r=>`<li><time>${t(r.ts)}</time><div><b>${esc(stepText[r.step])}</b>　${esc(r.domain||"#"+r.site)}
       <p>${esc(r.detail)}</p></div><span class="tag ${r.phase==="pending"?"text":r.phase==="failed"?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
     const primary=i.sites.find(s=>s.id===1);
@@ -479,6 +490,29 @@
     toast("已创建 " + results.length + " 站，等待导入");
   }
 
+  function confirmRemoveStale(id) {
+    const s = instance()?.sites.find(x => x.id === id);
+    if (!s) return;
+    const title = siteTitle(s);
+    const label = s.name && s.name !== title ? `${title}（${s.name}）` : title;
+    const safety = s.todo
+      ? "宝塔面板中的对应网站与数据库均已删除。确认后仅移除此条失效待办记录，不会删除磁盘上的任何现有文件。"
+      : "宝塔面板中的对应网站与数据库均已删除。确认后仅从 AnqiCMS 主库移除此条失效登记，不重启运行中实例，也不会删除磁盘上的任何现有文件。";
+    modal(
+      s.todo ? "移除失效待办记录" : "移除主库残留记录",
+      manifest(["站点标识","数据库","站点目录"], [[`<b class="nowrap">${esc(label)}</b>`, `<span class="nowrap mono">${esc(s.db||"—")}</span>`, `<span class="mono">${esc(s.root||"—")}</span>`]]) + notice(safety),
+      "确认移除",
+      async () => {
+        await rpc("remove_stale", {uid, site: id, confirmed: true});
+        context().open.delete(id);
+        context().folded?.delete(id);
+        close();
+        await refresh();
+        toast("已移除残留记录");
+      }
+    );
+  }
+
   async function repairPreview(site) {
     const plan = await rpc("plan", {...scope(), site}), r = plan.rows[0];
     modal("补建反代", manifest(["绑定域名","上游","Host"], [[esc(r.hosts.join("、")), esc(r.upstream), esc(r.proxy_host)]]),
@@ -570,6 +604,7 @@
         return render();
       case "create": return createForm();
       case "repair": return repairPreview(id);
+      case "removeStale": return confirmRemoveStale(id);
       case "removeLine":
       case "adopt":
       case "discard":
