@@ -116,12 +116,22 @@
 #anqidock .telemetry .dot { width:6px; height:6px }
 #anqidock .telemetry span { gap:5px }
 #anqidock .telemetry .i { width:21px; height:21px }
-#anqidock .inset { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) auto; align-items:start; background:#f9fafc; border-radius:6px; padding:18px 14px; font-size:13px; line-height:1.85; overflow-wrap:anywhere }
-#anqidock .inset section { padding-inline:14px; height:100% }
+#anqidock .inset { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); align-items:start; background:#f8fafc; border-bottom:1px solid var(--line); padding:16px 4px; font-size:13px; line-height:1.55; overflow-wrap:anywhere }
+#anqidock .inset section { padding-inline:16px; height:100% }
 #anqidock .inset section+section { border-left:1px solid var(--line) }
-#anqidock h3 { font-size:14px; margin-bottom:5px }
-#anqidock h3 span { margin-left:6px; font-weight:500; font-size:13px }
-#anqidock .diagnostics { grid-column:1/-1; padding:10px 14px 0; color:var(--warn) }
+#anqidock .inset h3 { display:flex; align-items:center; gap:6px; font-size:13.5px; font-weight:650; margin-bottom:10px; color:#181c23 }
+#anqidock .inset h3 span { font-weight:500; font-size:12.5px }
+#anqidock .inset h3 .i { width:14px; height:14px }
+#anqidock .inset .recheck-link { margin-left:auto; display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:500; color:#737c88; padding:2px 7px; border-radius:5px; transition:color .15s,background .15s }
+#anqidock .inset .recheck-link .i { width:13px; height:13px }
+#anqidock .inset .recheck-link:hover { color:var(--ink); background:#ebeef4 }
+#anqidock .inset dl { grid-template-columns:56px minmax(0,1fr); gap:7px 10px; font-size:12.5px; line-height:1.5; align-items:baseline }
+#anqidock .inset dt { color:#757e8a; font-size:12px; white-space:nowrap }
+#anqidock .inset dd { color:#1f252e; min-width:0 }
+#anqidock .inset .mono { font-family:Consolas,"SFMono-Regular",Menlo,monospace; font-size:12.5px }
+#anqidock .inset .copyable { display:inline-flex; align-items:center; gap:5px; max-width:100% }
+#anqidock .inset .copyable button { width:20px; height:20px; color:#86909c }
+#anqidock .diagnostics { grid-column:1/-1; padding:12px 16px 0; margin-top:10px; border-top:1px dashed #e2e6ee; color:var(--warn); font-size:12.5px }
 #anqidock .copyable button { width:24px; height:24px }
 #anqidock .copyable button:hover { color:var(--indigo) }
 #anqidock .staging { overflow:auto; flex:none; max-height:36vh; display:grid; gap:10px }
@@ -178,7 +188,9 @@
   #anqidock label.search { flex:1; min-width:140px }
   #anqidock .grid { grid-template-columns:1.15fr .85fr 1.3fr 164px 90px; gap:9px; padding-inline:8px }
   #anqidock .telemetry { gap:9px }
-  #anqidock .inset { grid-template-columns:repeat(2,1fr); gap:14px }
+  #anqidock .inset { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 0 }
+  #anqidock .inset section:nth-child(odd) { border-left:0 }
+  #anqidock .inset section:nth-child(n+3) { border-top:1px solid var(--line); padding-top:14px }
   #anqidock .ad-map { grid-template-columns:1.1fr 1fr .8fr 1.5fr .6fr 20px; gap:6px }
   #anqidock .guide { flex-wrap:wrap }
 }
@@ -202,8 +214,8 @@
   #anqidock .grid.data { grid-template-columns:minmax(0,1fr) auto; gap:5px }
   #anqidock .data .db { grid-column:1; grid-row:2 }
   #anqidock .data .operate { grid-column:2; grid-row:1; justify-content:flex-end }
-  #anqidock .inset { grid-template-columns:1fr }
-  #anqidock .inset section+section { border:0 }
+  #anqidock .inset { grid-template-columns:1fr; gap:12px }
+  #anqidock .inset section+section { border-left:0; border-top:1px solid var(--line); padding-top:12px }
   #anqidock .guide { flex-direction:column; align-items:start }
   #anqidock .guide>span { max-width:100%; width:100% }
   #anqidock .progress { text-align:left }

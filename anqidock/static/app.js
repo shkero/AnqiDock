@@ -212,15 +212,22 @@
 
   function detail(s) {
     const [reg,db,proxy,dir] = s.checks;
-    const heading = (title,result,ok="正常") => `<h3>${title} <span class="${result==="ok"?"good":result}">${result==="ok"?icon("tick")+ok:result==="bad"?"异常":"待核实"}</span></h3>`;
-    const backup = {ok:"已覆盖",failed:"备份失败",uncovered:"未配置备份"}[s.backup?.status]||"待核实";
+    const heading = (title,result,ok="正常",extra="") => `<h3>${title}<span class="${result==="ok"?"good":result}">${result==="ok"?icon("tick")+ok:result==="bad"?"异常":"待核实"}</span>${extra}</h3>`;
+    const bk = s.backup?.status;
+    const backup = bk==="ok" ? (s.backup?.db_status==="ok"&&s.backup?.site_status==="ok"?"库与目录已覆盖":"已覆盖") :
+      bk==="failed" ? '<span class="bad">最近备份失败</span>' : bk==="uncovered" ? "未配置备份" : "待核实";
+    const upstream = s.upstream_port && s.upstream_port!==instance().port ?
+      `<span class="bad">127.0.0.1:${esc(s.upstream_port)}（端口不符）</span>` :
+      `${s.scheme==="http"?"HTTP":"HTTPS"} → 127.0.0.1:${esc(s.upstream_port||instance().port)}`;
+    const recheckBtn = btn("recheckSite",icon("refresh")+"重检","recheck-link",`id="ad-check-${s.id}" data-id="${s.id}" aria-label="重新检查 ${esc(s.domain||s.db)}"`);
+    const row = (k,v,cls="") => `<dt>${k}</dt><dd${cls?` class="${cls}"`:""}>${v}</dd>`;
     const notes = [...new Set([...(s.issues||[]),...(s.protect_reasons||[])])];
     return `<div class="inset" data-detail="${s.id}">
-      <section>${heading("反代入口",proxy,"已启用")}绑定 ${esc(s.hosts?.join("、")||"未确认")}<p>Host: ${esc(s.proxy_host||"未确认")}</p>${s.upstream_port&&s.upstream_port!==instance().port?`<span class="bad">上游端口 :${esc(s.upstream_port)}</span>`:`${s.scheme==="http"?"HTTP 站点":"HTTPS 站点"} · 回源 :${esc(s.upstream_port||instance().port)}`}</section>
-      <section>${heading("分站数据库",db)}${copy(s.db,"数据库")}<p>库内地址 ${esc(s.actual_url||(s.scheme&&s.domain?s.scheme+"://"+s.domain:"未读取"))}</p></section>
-      <section>${heading("站点目录",dir)}${copy(s.root,"站点目录")}<p>启用模板 ${esc(s.template||"未知")}</p>备注 ${esc(s.remark||"—")}</section>
-      <section>${heading("主库与备份",reg,"已接入")}主库 websites ${reg==="ok"?"已注册":"登记待核实"}<p>定时备份 ${backup}</p></section>
-      ${recheck(s)}${notes.length?`<p class="diagnostics">${notes.map(esc).join(" · ")}</p>`:""}</div>`;
+      <section>${heading("反代入口",proxy,"已启用")}<dl>${row("绑定域名",esc(s.hosts?.join("、")||"未确认"))}${row("回源 Host",esc(s.proxy_host||"未确认"),"mono")}${row("转发目标",upstream,"mono")}</dl></section>
+      <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(s.actual_url||(s.scheme&&s.domain?s.scheme+"://"+s.domain:"未读取")),"mono")}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
+      <section>${heading("站点目录",dir)}<dl>${row("目录路径",copy(s.root,"站点目录"),"mono")}${row("当前模板",esc(s.template||"未读取"),"mono")}${row("面板备注",esc(s.remark||"—"))}</dl></section>
+      <section>${heading("主库与备份",reg,"已接入",recheckBtn)}<dl>${row("实例登记",reg==="ok"?"已写入主库":reg==="bad"?'<span class="bad">主库登记异常</span>':"登记待核实")}${row("定时备份",backup)}</dl></section>
+      ${notes.length?`<p class="diagnostics">${notes.map(esc).join(" · ")}</p>`:""}</div>`;
   }
 
   function expandSite(id, force=false) {
