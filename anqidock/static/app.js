@@ -186,17 +186,20 @@
   function telemetry(s) {
     const [reg, db, proxy, dir] = s.checks;
     const dbState = [reg,db].includes("bad")?"bad":[reg,db].includes("unknown")?"unknown":"ok";
-    let fault = !s.proxy_id && !s.protected ? "缺少反代" : "反代异常";
-    if (s.upstream_port && s.upstream_port!==instance().port) fault="反代端口错误";
-    if (s.issues?.includes("Host 不符")) fault="Host 不符";
-    const parts = [
-      ["globe",proxy,proxy==="unknown"?(s.issues?.some(x=>x.includes("透传"))?"透传待核":"反代待核"):fault],
-      ["database",dbState,dbState==="unknown"?"数据库待核":reg==="bad"?"登记异常":"数据库异常"],
-      ["folder",dir,dir==="unknown"?"目录待核":"目录异常"]
-    ];
-    const label = parts.filter(x=>x[1]!=="ok").map(x=>x[2]).join("、")||"运行检查正常：反代、数据库、目录已就绪";
-    return `<div class="telemetry" title="${label}" aria-label="${label}" role="img"><i class="dot ${s.bad?"fault":s.unknown?"off":""}"></i>
-      ${parts.map(([name,result,message])=>`<span class="${result}">${icon(name)}${result==="ok"?"":message}</span>`).join("")}</div>`;
+    let proxyTip = "反代：正常";
+    if (proxy==="unknown") proxyTip = "反代："+(s.issues?.some(x=>x.includes("透传"))?"透传 Host 待核验":"状态待核实");
+    else if (proxy==="bad") {
+      proxyTip = !s.proxy_id && !s.protected ? "反代：缺少宝塔反代" :
+        (s.upstream_port && s.upstream_port!==instance().port) ? "反代：上游端口不符" :
+        s.issues?.includes("Host 不符") ? "反代：Host 不符" : "反代：配置异常";
+    }
+    const dbTip = dbState==="ok" ? "数据库：正常" : dbState==="unknown" ? "数据库：连接或权限待核实" :
+      reg==="bad" ? "主库登记：异常" : "数据库：异常";
+    const dirTip = dir==="ok" ? "目录：正常" : dir==="unknown" ? "目录：权限待核实" : "目录：缺少模板或路径异常";
+    const parts = [["globe",proxy,proxyTip],["database",dbState,dbTip],["folder",dir,dirTip]];
+    const label = parts.filter(x=>x[1]!=="ok").map(x=>x[2]).join("；")||"运行检查正常：反代、数据库、目录已就绪";
+    return `<div class="telemetry" aria-label="${esc(label)}" role="group"><i class="dot ${s.bad?"fault":s.unknown?"off":""}"></i>
+      ${parts.map(([name,result,tip])=>`<span class="t-icon ${result}" data-tip="${esc(tip)}" aria-label="${esc(tip)}" tabindex="0">${icon(name)}</span>`).join("")}</div>`;
   }
 
   function siteRow(s) {
@@ -314,7 +317,7 @@
   });
 
   function createNote() {
-    return state.writable ? "仅建空库、目录与停用反代，上传文件并导入 SQL 后启用" :
+    return state.writable ? "创建空库、目录与反代，上传文件并导入 SQL 后启用" :
       "仅预览 · 全机占用未核实　"+(state.notice||"当前为只读模式");
   }
 
@@ -504,7 +507,7 @@
       <span><b>${esc(r.domain)}</b>　${esc(r.db)}<br><small>${esc(r.root)}</small>
       ${r.ready ? `<br>${esc(r.target_url)}` : `<br>目标地址　${esc(r.target_url)}<br>库内地址　${esc(r.actual_url || "未读取")}`}</span>
       <span class="${r.ready?"good":"bad"}">${r.ready?"已核对":esc(r.progress||"检查未通过")}</span></label>`);
-    modal("核对启用清单", rows.join("") + notice("将刷新 :"+plan.port+" 的路由，涉及 "+plan.neighbors+" 个在用站点。仅开放验站通过的反代。"),
+    modal("核对启用清单", rows.join("") + notice("将写入主库并刷新 :"+plan.port+" 实例，涉及 "+plan.neighbors+" 个在用站点；验站失败将自动回退登记。"),
       "启用", async () => {
         const sel = chosen();
         let result;

@@ -26,12 +26,21 @@ async function localOperations(browser) {
   const p = await start(browser);
   assert.equal(await p.locator(".grid.data").count(), 26);
   assert.equal(await p.locator(".telemetry .i").count(), 78);
-  assert.equal(await p.locator(".telemetry .bad").count(), 1);
+  assert.equal(await p.locator(".telemetry .t-icon.bad").count(), 1);
+  assert.equal(await p.locator(".grid.data").first().locator(".telemetry").innerText(), "");
   assert.equal(await p.locator(".grid.data").nth(2).locator(".telemetry").innerText(), "");
   assert.equal(await p.locator(".staging,header.top,#ad-range").count(),0);
-  assert.equal(await p.locator(".telemetry .glyph-globe").evaluateAll(els=>new Set(els.map(el=>el.getBoundingClientRect().x)).size),1);
+  for (const glyph of [".glyph-globe", ".glyph-database", ".glyph-folder"]) {
+    assert.equal(await p.locator(".telemetry " + glyph).evaluateAll(els=>new Set(els.map(el=>Math.round(el.getBoundingClientRect().x))).size),1);
+  }
+  const faultIcon = p.locator(".grid.data").first().locator(".t-icon.bad");
+  assert.equal(await faultIcon.getAttribute("data-tip"), "反代：缺少宝塔反代");
+  await faultIcon.hover();
+  assert((await faultIcon.evaluate(el => getComputedStyle(el, "::after").content)).includes("缺少宝塔反代"));
+  await shot(p, "01-default-hover");
+  await p.mouse.move(0, 0);
   assert.equal(await p.locator(".grid.data.problem").count(), 1);
-  assert((await p.locator(".grid.data").first().innerText()).includes("缺少反代"));
+  assert((await p.locator(".grid.data").first().locator(".operate").innerText()).includes("补建反代"));
 
   await p.locator("#ad-query").fill("yunting");
   assert.equal(await p.locator(".grid.data").count(), 1);
@@ -250,7 +259,7 @@ async function prepareAndEnable(browser) {
   assert.equal(actions.filter(x => x === "activate").length, 2);
   assert.equal(await p.locator(".staging").count(),0);
   await click(p,"drawer");
-  await waitText(p,"写入主库并开启反代");
+  await waitText(p,"写入主库并刷新实例");
   assert.equal(await p.locator(".ad-drawer li").first().locator(".tag").innerText(),"已启用");
   for (const row of samples) assert.deepEqual(fs.readFileSync(row.good_db), fs.readFileSync(row.db_file));
   await p.close();

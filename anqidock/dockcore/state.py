@@ -206,12 +206,12 @@ class StateStore(object):
         if not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", domain):
             domain = ""
         detail = str(row.get("detail") or "")
-        if not re.fullmatch(r"空库 [a-zA-Z0-9_]{1,64} · (?:停用|暂停态)反代|恢复 :[0-9]{1,5} 宝塔原生反代", detail):
+        if not re.fullmatch(r"空库 [a-zA-Z0-9_]{1,64} · (?:目录与|停用|暂停态)反代|恢复 :[0-9]{1,5} 宝塔原生反代", detail):
             detail = {
                 "prepare": "分站资源已准备，等待导入",
-                "activate": "写入主库并开启反代，合并刷新实例",
+                "activate": "写入主库并刷新实例",
                 "repair": "已恢复宝塔原生反代",
-                "rollback": "已回退主库登记，请核对反代状态",
+                "rollback": "验站未通过，已回退主库登记",
             }[step]
         if phase == "failed":
             detail = "操作未完成，请重新检查"

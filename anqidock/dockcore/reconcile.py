@@ -439,8 +439,6 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         return finish("incomplete", "反代元数据不可读，状态未知。", 2, "unknown")
     if not proxy_rules_match(proxy, hosts, inst_port, domain):
         return finish("incomplete", "预留反代的域名绑定、端口或 Host 已变化，请核对资源。", 2, "bad")
-    if proxy.get("enabled", False):
-        return finish("incomplete", "待启用分站的反代尚未保持停用，请先核对入口状态。", 2, "bad")
 
     d_state = dir_info.get("state", "bad")
     if d_state == "unknown":
@@ -483,7 +481,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         return finish("waiting", "未找到启用模板 template/" + tpl + " 的首页文件，请检查解压层级。")
 
     if pending.get("failed"):
-        return finish("failed", "验站未通过，反代仍停用。请核对入口和站点内容。")
+        return finish("failed", "验站未通过，已回退主库登记。请核对入口和站点内容。")
 
     return finish("ready", "文件、业务表和地址已核对。")
 

@@ -162,19 +162,20 @@ class ReconcileCoreTests(unittest.TestCase):
             "proxy_id": 22,
             "failed": False,
         }
-        stopped_proxy = {
+        prepared_proxy = {
             "id": 22,
             "name": "new.cn",
-            "enabled": False,
+            "enabled": True,
             "domains": ["new.cn", "www.new.cn"],
             "meta_state": "ok",
             "rules": [{"location": "/", "upstream_host": "127.0.0.1", "upstream_port": 8001, "proxy_host": "www.new.cn"}],
         }
         snap = _base_snap(
-            proxies=[stopped_proxy],
+            proxies=[prepared_proxy],
             databases=[{"id": 201, "name": "new_cn", "username": "new_cn"}],
         )
         empty_dir = {"state": "ok", "exists": True, "invalid": False, "has_public_dir": False, "has_template_dir": False, "templates_with_index": []}
+        drifted_proxy = dict(prepared_proxy, rules=[{"location": "/", "upstream_host": "127.0.0.1", "upstream_port": 9000, "proxy_host": "www.new.cn"}])
 
         cases = [
             ("empty_files_and_db", pending, snap, empty_dir, {"state": "ok", "empty": True}, "waiting"),
@@ -184,9 +185,10 @@ class ReconcileCoreTests(unittest.TestCase):
             ("host_mismatch", pending, snap, _ok_dir(), _ok_sub("new.cn", scheme="https"), "mismatch"),
             ("subpath_rejected", pending, snap, _ok_dir(), _ok_sub("www.new.cn", base_url="https://www.new.cn/sub"), "mismatch"),
             ("missing_template_index", pending, snap, dict(_ok_dir(), templates_with_index=[]), _ok_sub("www.new.cn"), "waiting"),
-            ("proxy_prematurely_enabled", pending, _base_snap(proxies=[dict(stopped_proxy, enabled=True)], databases=snap["databases"]), _ok_dir(), _ok_sub("www.new.cn"), "incomplete"),
+            ("proxy_port_drifted", pending, _base_snap(proxies=[drifted_proxy], databases=snap["databases"]), _ok_dir(), _ok_sub("www.new.cn"), "incomplete"),
             ("db_permission_unknown", pending, snap, _ok_dir(), {"state": "unknown", "error": "denied"}, "incomplete"),
             ("previous_probe_failed", dict(pending, failed=True), snap, _ok_dir(), _ok_sub("www.new.cn"), "failed"),
+            ("legacy_stopped_proxy_also_ready", pending, _base_snap(proxies=[dict(prepared_proxy, enabled=False)], databases=snap["databases"]), _ok_dir(), _ok_sub("www.new.cn"), "ready"),
             ("all_verified_ready", pending, snap, _ok_dir(), _ok_sub("www.new.cn"), "ready"),
         ]
         for label, p_item, s_snap, d_info, db_info, exp_stage in cases:

@@ -336,7 +336,8 @@ class StatefulIntegrationTests(unittest.TestCase):
                 self.assertEqual(len(h.websites), 1)
                 self.assertEqual(h.databases[-1]["ps"], "beta.cn")
                 self.assertEqual(h.sites[-1]["ps"], "beta.cn")
-                self.assertEqual(svc.store.recent_audit()[0]["detail"], "空库 beta_cn · 停用反代")
+                self.assertEqual(h.sites[-1]["status"], "1")
+                self.assertEqual(svc.store.recent_audit()[0]["detail"], "空库 beta_cn · 目录与反代")
                 state_raw = svc.store.path.read_text("utf-8")
                 for db in h.databases:
                     if db["name"] != "anqi_main":
@@ -442,10 +443,10 @@ class StatefulIntegrationTests(unittest.TestCase):
         rev = svc.review_activation(uid, [good_id, bad_id])
         outcome = svc.activate_sites({"id": rev["id"], "hash": rev["hash"], "ids": [good_id, bad_id], "confirmed": True})
         self.assertEqual(outcome, {"enabled": [good_id], "failed": [bad_id]})
-        # Failed site's `websites` row was rolled back, proxy kept stopped, imported SQL/files untouched!
+        # Failed site's `websites` row was rolled back, active proxy untouched, imported SQL/files untouched!
         self.assertEqual(len(h.websites), 2)
         bad_proxy = next(s for s in h.sites if s["name"] == "broken.cn")
-        self.assertEqual(bad_proxy["status"], "0")
+        self.assertEqual(bad_proxy["status"], "1")
         self.assertTrue((h.wwwroot / "broken.cn/template/default/index.html").is_file())
 
         # Fix HTTP fault, recheck, and activate broken.cn

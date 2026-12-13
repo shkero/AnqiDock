@@ -1425,7 +1425,7 @@ class PanelService(object):
         })
         require(sub_check.get("state") == "ok" and sub_check.get("empty") is True, "目标数据库不可连接或非空")
 
-        # 3. Converge stopped Baota native reverse proxy
+        # 3. Converge Baota native reverse proxy (kept enabled by default)
         require(snap["sites_state"] == "ok" and snap["domains_state"] == "ok", "宝塔反代列表不可读")
         target_set = {reconcile.canon_host(h) for h in hosts}
         p_matches = [
@@ -1457,15 +1457,10 @@ class PanelService(object):
         require(pending.get("proxy_id") in (None, proxy["id"]), "反代编号已变化")
         pending["proxy_id"] = proxy["id"]
         self.store.upsert_pending(pending)
-        if proxy.get("enabled", True):
-            self.runtime.set_proxy_status(proxy["id"], proxy["name"], False)
-            snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
-            proxy = next((p for p in snap["proxies"] if p["id"] == proxy["id"]), None)
-            require(proxy is not None and not proxy.get("enabled", True), "反代停用状态回读失败")
 
         self._clean_stubs(phys_root)
         self.store.audit("prepare", uid, pending["id"], "pending", domain=domain,
-                         detail="空库 " + db_name + " · 停用反代")
+                         detail="空库 " + db_name + " · 目录与反代")
         return {"id": pending["id"], "domain": domain, "proxy_id": proxy["id"]}
 
     def execute_plan(self, data):
@@ -1849,7 +1844,10 @@ class PanelService(object):
                     pw = self.runtime.get_db_password(pending["db"])
                     require(bool(pw), "无法从宝塔读取分站数据库密码")
                     proxy = next((p for p in snap["proxies"] if p["id"] == pending.get("proxy_id")), None)
-                    require(proxy is not None and not proxy.get("enabled", True), "预留反代状态异常")
+                    require(
+                        proxy is not None and reconcile.proxy_rules_match(proxy, pending["hosts"], meta["port"], pending["domain"]),
+                        "预留反代状态异常",
+                    )
                     wid = self._insert_active_website(meta, pending, pw)
                     staged.append((sid, wid, pending, pw, proxy))
 
@@ -1884,17 +1882,18 @@ class PanelService(object):
                 }
                 proxy_opened = False
                 try:
-                    # Layer-1 isolated app check before opening Nginx proxy
+                    # Layer-1 app port check, then ensure Nginx reverse proxy is active & run Layer-2 gateway check
                     self._verify_site_http(
                         meta, wid, proxy=proxy, sub_mysql=sub_mysql,
                         domain=pending["domain"], hosts=pending["hosts"], check_gateway=False,
                     )
-                    # Enable Nginx reverse proxy and run Layer-2 gateway check
-                    self.runtime.set_proxy_status(proxy["id"], proxy["name"], True)
-                    proxy_opened = True
-                    snap_check = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
-                    p_after = next((p for p in snap_check["proxies"] if p["id"] == proxy["id"]), None)
-                    require(p_after is not None and p_after.get("enabled") is True, "反代启用后回读未生效")
+                    p_after = proxy
+                    if not proxy.get("enabled", True):
+                        self.runtime.set_proxy_status(proxy["id"], proxy["name"], True)
+                        proxy_opened = True
+                        snap_check = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir, backup_roots=())
+                        p_after = next((p for p in snap_check["proxies"] if p["id"] == proxy["id"]), None)
+                        require(p_after is not None and p_after.get("enabled") is True, "反代启用后回读未生效")
                     self._verify_site_http(
                         meta, wid, proxy=p_after, sub_mysql=sub_mysql,
                         domain=pending["domain"], hosts=pending["hosts"], check_gateway=True,
