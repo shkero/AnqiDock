@@ -285,6 +285,19 @@ def parse_base_url(raw_url):
     return {"ok": True, "scheme": scheme, "host": host, "subpath": (parsed.path or "/") != "/"}
 
 
+def _primary_public_base(raw_url):
+    """Return parsed base_url dict only when sid=1 has a valid public domain; otherwise None."""
+    parsed = parse_base_url(str(raw_url or "").strip())
+    if not parsed["ok"] or is_local_host(parsed["host"]):
+        return None
+    try:
+        host = ascii_host(parsed["host"])
+        registered(host)
+    except Denied:
+        return None
+    return dict(parsed, host=host)
+
+
 def proxy_rules_match(proxy, hosts, port, proxy_host):
     if not isinstance(proxy, dict):
         return False
@@ -747,7 +760,16 @@ def reconcile_instance(
             matches = panel_dbs_by_name.get(db_name.lower(), []) if db_name else []
             db_registered = "ok" if len(matches) == 1 else "bad"
 
-        host_only = sid == 1 and not str(sub.get("base_url") or "").strip()
+        sub_ok_for_host = (
+            sub.get("state") == "ok"
+            and (
+                sub.get("empty")
+                or sub.get("missing_core")
+                or sub.get("missing_system")
+                or _primary_public_base(sub.get("base_url")) is None
+            )
+        )
+        host_only = bool(sid == 1 and sub_ok_for_host)
         if host_only:
             issues = []
             checks = ["ok", main_db["state"], "ok", "ok"]

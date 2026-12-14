@@ -111,20 +111,42 @@ class ReconcileCoreTests(unittest.TestCase):
         meta = dict(id="u", name="go", port=8001, path="/srv/go", main_db="anqi_main",
                     running=True, panel_go={"id": 1, "domains": []})
         row = dict(id=1, root=meta["path"], db=meta["main_db"])
-        for sub, domain in (({"state": "ok", "missing_system": True}, ""),
-                            (_ok_sub(base_url=""), ""), (_ok_sub("public.cn"), "public.cn")):
-            inst = reconcile.reconcile_instance(
-                meta, dict(state="ok", rows=[row]), {1: sub},
-                {1: _ok_dir() if domain else dict(state="ok", exists=True)}, _base_snap(),
-            )["instance"]
-            self.assertEqual(inst["path"], meta["path"])
-            self.assertEqual(inst["main_db"], meta["main_db"])
-            self.assertEqual(inst["host_only"], not domain)
-            self.assertEqual(inst["default_domain"], domain)
-            site = inst["sites"][0]
-            self.assertEqual(site["domain"], domain)
-            self.assertEqual(site["checks"], ["ok"] * 4)
-            self.assertEqual(site["issues"], [])
+        for sub, domain in (
+            ({"state": "ok", "missing_system": True}, ""),
+            (_ok_sub(base_url=""), ""),
+            (_ok_sub(base_url="http://127.0.0.1:8001"), ""),
+            (_ok_sub(base_url="http://127.0.0.1"), ""),
+            (_ok_sub(base_url="http://198.51.100.25:8001"), ""),
+            (_ok_sub(base_url="http://198.51.100.25"), ""),
+            (_ok_sub(base_url="http://localhost:8001"), ""),
+            (_ok_sub("public.cn"), "public.cn"),
+        ):
+            with self.subTest(base_url=sub.get("base_url", "<missing>")):
+                inst = reconcile.reconcile_instance(
+                    meta, dict(state="ok", rows=[row]), {1: sub},
+                    {1: _ok_dir() if domain else dict(state="ok", exists=True)}, _base_snap(),
+                )["instance"]
+                self.assertEqual(inst["path"], meta["path"])
+                self.assertEqual(inst["main_db"], meta["main_db"])
+                self.assertEqual(inst["host_only"], not domain)
+                self.assertEqual(inst["default_domain"], domain)
+                site = inst["sites"][0]
+                self.assertEqual(site["domain"], domain)
+                self.assertEqual(site["checks"], ["ok"] * 4)
+                self.assertEqual(site["issues"], [])
+
+        # Non-primary subsites must STILL reject IP/port base_url values strictly.
+        sub_row = {"id": 2, "root": "/www/wwwroot/a.example.cn", "status": 1, "parent": 0,
+                   "mysql_valid": True, "db": "a_db", "db_user": "a_db", "db_host": "127.0.0.1"}
+        sub_out = reconcile.reconcile_instance(
+            dict(meta, running=True),
+            dict(state="ok", rows=[row, sub_row]),
+            {1: _ok_sub(base_url="http://127.0.0.1:8001"), 2: _ok_sub(base_url="http://198.51.100.25:8001")},
+            {1: dict(state="ok", exists=True), 2: _ok_dir()},
+            _base_snap(),
+        )["instance"]
+        sub_site = next(s for s in sub_out["sites"] if s["id"] == 2)
+        self.assertEqual(sub_site["checks"][1], "bad")
 
     def test_four_way_reconciliation_matrix(self):
         inst_meta = {"id": "inst1", "name": "anqi", "port": 8001, "running": True, "panel_go": {"id": 1, "enabled": True, "domains": []}}

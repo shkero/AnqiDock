@@ -77,8 +77,9 @@
       mutate();
     }
   }
-  function toast(text) {
+  function toast(text, warn=false) {
     const el = $(".toast");
+    el.classList.toggle("is-error", !!warn);
     el.hidden = false;
     el.textContent = text;
     clearTimeout(timer);
@@ -109,7 +110,7 @@
       area.textContent = message;
       area.hidden = false;
       area.scrollIntoView({block:"nearest"});
-    } else toast(message);
+    } else toast(message, true);
   }
   async function refresh(op="state", params={}) {
     const tick = ++version;
@@ -136,8 +137,15 @@
   const empty = (title, text, action="") => `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="actions">${action}</div></div>`;
   const activatable = s => s.stage === "ready" && !s.unknown && !s.bad;
   const status = i => `<i class="dot ${i.running?"":"off"}"></i>${i.running?"运行中":"未就绪"}`;
-  const copy = (val, label) => `<span class="copyable"><span>${esc(val)}</span>${btn("copy",`${icon("copy")}${icon("tick")}<em class="copied-tip">已复制</em>`,"copy-btn",`data-copy="${esc(val)}" aria-label="复制${esc(label)}"`)}</span>`;
-  const recheck = s => btn("recheckSite","重新检查","btn",`id="ad-check-${s.id}" data-id="${s.id}"`);
+  const copyBtn = (val, label) => btn("copy", `${icon("copy")}${icon("tick")}<em class="copied-tip">已复制</em>`, "copy-btn", `data-copy="${esc(val)}" aria-label="复制${esc(label)}"`);
+  const copy = (val, label) => `<span class="copyable"><span>${esc(val)}</span>${copyBtn(val, label)}</span>`;
+  const copyPath = (val, label) => `<span class="copyable"><span>${esc(val).replace(/\//g, "/<wbr>")}</span>${copyBtn(val, label)}</span>`;
+  const dbCell = raw => raw ? `<span class="db" title="${esc(raw)}"><span class="db-name">${esc(raw)}</span>${copyBtn(raw, "数据库")}</span>` : `<span class="db">—</span>`;
+  const recheck = (s, primary=false) => btn("recheckSite", icon("refresh") + (primary ? "核验状态" : "重新检查"), primary ? "btn text" : "btn", `id="ad-check-${s.id}" data-id="${s.id}"`);
+  const fmtAuditDetail = text => {
+    const s = String(text || "");
+    return s.startsWith("空库 ") ? "已创建数据库 " + s.slice(3).replace(" · ", "、") : s;
+  };
 
   function pathCell(raw) {
     const text = String(raw || "");
@@ -145,7 +153,7 @@
     const sep = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"));
     const prefix = sep > 0 ? text.slice(0, sep + 1) : "";
     const leaf = sep >= 0 ? text.slice(sep + 1) : text;
-    return `<span class="path" title="${esc(text)}"><span class="path-box">${prefix ? `<span class="path-prefix">${esc(prefix)}</span>` : ""}<span class="path-leaf">${esc(leaf || text)}</span></span>${btn("copy",`${icon("copy")}${icon("tick")}<em class="copied-tip">已复制</em>`,"copy-btn",`data-copy="${esc(text)}" aria-label="复制站点目录"`)}</span>`;
+    return `<span class="path" title="${esc(text)}"><span class="path-box">${prefix ? `<span class="path-prefix">${esc(prefix)}</span>` : ""}<span class="path-leaf">${esc(leaf || text)}</span></span>${copyBtn(text, "站点目录")}</span>`;
   }
 
   function splitUrl(raw) {
@@ -190,15 +198,16 @@
     const pills = [["all","全部"],["todo","待办"],["bad","异常"],["unknown","未知"]].map(([id, label]) => {
       const n = id === "all" ? all.length : all.filter(s => s[id]).length;
       if (!n && id === "unknown" && c.filter !== id) return "";
-      return btn("filter", label + ` <b>${n}</b>`, "pill " + (n ? id : ""), `aria-pressed="${id===c.filter}" data-id="${id}"`);
+      const cls = id === "all" ? "" : n ? id : "zero";
+      return btn("filter", label + ` <b>${n}</b>`, "pill " + cls, `aria-pressed="${id===c.filter}" data-id="${id}"`);
     }).join("");
     const multi = state.instances.length > 1;
     const select = multi ? `<select aria-label="切换实例" id="ad-instance" ${disabled(builder)}>${state.instances.map(i =>
       `<option value="${esc(i.id)}" ${i.id===uid?"selected":""}>${esc(i.name)} :${i.port}</option>`).join("")}</select>` : "";
-    const host = btn("drawer", (multi ? "" : esc(inst.name) + " :" + inst.port) + status(inst) + icon(multi ? "server" : "down"), "inline", 'aria-label="宿主实例信息"');
+    const host = btn("drawer", `${multi ? "" : `<span class="host-name">${esc(inst.name)}<code class="mono">:${inst.port}</code></span>`}<span class="host-status">${status(inst)}</span>${icon(multi ? "server" : "down")}`, "inline", 'aria-label="宿主实例信息"');
     const create = builder ? "收起新建" + icon("up") : icon("plus") + (state.writable ? "新建分站" : "预览建站");
     return `<div class="toolbar"><div class="filters"><div class="host">${select}${host}</div>${pills}</div>
-      <div class="tools"><label class="search">${icon("search")}<input type="search" aria-label="搜索域名或数据库" id="ad-query" placeholder="搜索域名或数据库" value="${esc(c.query)}"></label>
+      <div class="tools"><label class="search">${icon("search")}<input type="search" aria-label="搜索域名或数据库" id="ad-query" placeholder="搜索域名或数据库" value="${esc(c.query)}"><kbd class="kbd-hint" aria-hidden="true">/</kbd></label>
       ${state.writable && ready > 1 ? btn("readyBatch","批量启用 "+ready,"btn text",'id="ad-ready-batch" '+disabled(stale||!inst.running)) : ""}
       ${btn("drawer",icon("clock")+"最近操作","quiet")}${btn("refresh",icon("refresh")+"刷新","quiet")}
       ${btn("create",create,builder?"btn":"btn primary",disabled(!builder&&(stale||!inst.running)))}</div></div>
@@ -218,14 +227,16 @@
     const waiting = s.stage === "waiting", ready = activatable(s);
     let body = s.stale ? `<p class="bad">${esc(s.progress)}</p>` :
       `${driftDiff(s.target_url, s.actual_url)}<p class="bad">${esc(s.progress)}</p>`;
-    if (waiting) body = `<div class="guide"><span><i>1</i> 空库 ${copy(s.db,"数据库")}</span><span><i>2</i> 目录 ${copy(s.root,"站点目录")}</span><span><i>3</i> 导完文件与 SQL 后核验</span></div>
+    if (waiting) body = `<div class="guide"><span><i>1</i> 数据库 ${copy(s.db,"数据库")}</span><span><i>2</i> 站点目录 ${copyPath(s.root,"站点目录")}</span><span><i>3</i> 上传程序并导入 SQL 后点击核验</span></div>
       ${s.progress && s.progress !== "文件和 SQL 待导入。" ? `<p>${esc(s.progress)}</p>` : ""}`;
     if (ready) body = `<span class="stage-ok-line">${icon("tick")} 地址核对一致（<code>${esc(s.actual_url)}</code>） · 模板 <code>${esc(s.template)}</code></span>`;
     const tagCls = s.stale ? "stale" : waiting ? "todo" : ready ? "good" : s.stage === "failed" ? "bad" : "warn";
     const title = `<b>${esc(s.domain)}</b><span class="tag ${tagCls}">${s.stale?"残留待办":labels[s.stage]}</span>`;
+    const bare = String(s.domain || "").replace(/^www\./i, "");
+    const showRemark = waiting && !folded && s.remark && s.remark !== s.domain && s.remark !== bare;
     return `<article class="stage ${s.stage} ${s.stale?"stale":""}"><div>${foldable?btn("fold",icon(folded?"right":"down")+title,"inline",`data-id="${s.id}" aria-expanded="${!folded}"`):`<div class="inline">${title}</div>`}
-      ${waiting && !folded ? `<small>备注 ${esc(s.remark)}</small>` : ""}</div>
-      <div class="progress" ${folded?"hidden":""}>${body}</div><div class="actions">${recheck(s)}
+      ${showRemark ? `<small>备注 ${esc(s.remark)}</small>` : ""}</div>
+      <div class="progress" ${folded?"hidden":""}>${body}</div><div class="actions">${recheck(s, waiting)}
       ${s.stale && state.writable ? btn("removeStale","移除记录","btn danger-outline",`data-id="${s.id}" ${disabled(stale)}`) : ""}
       ${ready && state.writable ? btn("readySite","核验并启用","btn primary",`data-id="${s.id}" ${disabled(stale||!instance().running)}`) : ""}</div></article>`;
   }
@@ -262,7 +273,7 @@
     const expand = btn("expand", (repair || cleanup ? "" : open ? "收起" : "详情") + icon(open ? "up" : "down"), "inline",
       `id="ad-row-${s.id}" data-id="${s.id}" aria-label="${open?"收起":"详情"} ${esc(title||s.db)}" aria-expanded="${open}"`);
     return `<div class="grid data ${s.bad?"problem":""} ${s.stale?"stale":""} ${!s.bad&&s.unknown?"unverified":""} ${open?"expanded":""}" data-a="expand" data-id="${s.id}">
-      <b class="domain">${esc(title)}${s.stale?'<span class="tag stale">残留记录</span>':""}</b><span class="db">${esc(s.db)}</span>${pathCell(s.root)}
+      <b class="domain">${esc(title)}${s.stale?'<span class="tag stale">残留记录</span>':""}</b>${dbCell(s.db)}${pathCell(s.root)}
       ${telemetry(s)}<div class="operate">${repair?btn("repair",state.writable?"补建反代":"预览补建","text",`data-id="${s.id}" ${disabled(stale)}`):cleanup?btn("removeStale","移除记录","text danger",`data-id="${s.id}" ${disabled(stale)}`):""}${expand}</div>
       </div>${open?detail(s):""}`;
   }
@@ -280,7 +291,7 @@
     return `<div class="inset" data-detail="${s.id}">
       <section>${heading("反代入口",proxy,"已启用")}<dl>${row("绑定域名",esc(s.stale?"已在宝塔删除":(s.hosts?.join("、")||"未确认")))}${row("回源 Host",esc(s.stale?"—":(s.proxy_host||"未确认")),"mono")}${row("转发目标",upstream,s.stale?"":"mono")}</dl></section>
       <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(s.stale?"宝塔数据库已删除":(s.actual_url||(s.scheme&&s.domain?s.scheme+"://"+s.domain:"未读取"))),s.stale?"":"mono")}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
-      <section>${heading("站点目录",dir)}<dl>${row("目录路径",copy(s.root,"站点目录"),"mono")}${row("当前模板",esc(s.stale?(dir==="ok"?"磁盘目录仍在":"目录已删除"):(s.template||"未读取")),s.stale?"":"mono")}${row("面板备注",esc(s.remark||"—"))}</dl></section>
+      <section>${heading("站点目录",dir)}<dl>${row("目录路径",copyPath(s.root,"站点目录"),"mono")}${row("当前模板",esc(s.stale?(dir==="ok"?"磁盘目录仍在":"目录已删除"):(s.template||"未读取")),s.stale?"":"mono")}${row("面板备注",esc(s.remark||"—"))}</dl></section>
       <section>${heading("主库登记",reg,"已接入",`<span class="head-tools">${removeBtn}${recheckBtn}</span>`)}<dl>${row("实例登记",reg==="ok"?"已写入主库":s.stale?'<span class="bad">主库残留未清理</span>':reg==="bad"?'<span class="bad">主库登记异常</span>':"登记待核实")}${row("站点编号","#"+esc(s.id),"mono")}</dl></section>
       ${notes.length?`<p class="diagnostics">${notes.map(esc).join(" · ")}</p>`:""}</div>`;
   }
@@ -311,7 +322,10 @@
   function render() {
     const focus = document.activeElement, restore = focus && wrap.contains(focus) && focus.id, pos = restore && focus.selectionStart;
     wrap.innerHTML = local();
-    if (builder && $(".workspace")) $(".workspace").prepend(builder.panel);
+    if (builder && $(".workspace")) {
+      $(".workspace").prepend(builder.panel);
+      fitDomains();
+    }
     const box = scrollBox();
     if (box) box.scrollTop = context().scroll;
     if (restore && $("#" + restore)) {
@@ -325,24 +339,31 @@
     drawerTrigger = trigger;
     const i = instance(), count = i.sites.filter(s => s.id !== 1 && !s.todo && s.proxy_id).length;
     const phases = {pending:"待导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", cleaned:"已清理", failed:"未完成"};
-    const entries = (state.audit || []).map(r => `<li><time>${t(r.ts)}</time><div><b>${esc(stepText[r.step])}</b>　${esc(r.domain||"#"+r.site)}
-      <p>${esc(r.detail)}</p></div><span class="tag ${r.phase==="pending"?"todo":r.phase==="failed"?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
+    const entries = (state.audit || []).map(r => `<li><time>${t(r.ts)}</time><div><div class="audit-head"><b>${esc(stepText[r.step])}</b><code class="mono">${esc(r.domain||"#"+r.site)}</code></div>
+      <p>${esc(fmtAuditDetail(r.detail))}</p></div><span class="tag ${r.phase==="pending"?"todo":r.phase==="failed"?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
     const primary = i.sites.find(s => s.id === 1);
+    const hostMode = i.host_only || !i.default_domain;
     root.insertAdjacentHTML("beforeend", `<div class="scrim" data-a="dismiss"></div>
-      <aside class="ad-drawer" role="dialog" aria-modal="true" aria-labelledby="ad-host-title">
+      <aside class="ad-drawer" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="ad-host-title">
       <div class="between"><h2 id="ad-host-title">宿主实例信息</h2>${btn("dismiss",icon("close"),"muted",'aria-label="关闭"')}</div>
-      <div class="topology"><div>${icon("globe")}反代入口<br>${count} 站</div>${icon("arrow")}
-      <div>${icon("server")}${esc(i.name)} :${i.port}<span>${status(i)}</span></div>${icon("arrow")}<div>${icon("database")}主库<br>${esc(i.main_db)}</div></div>
-      <dl><dt>Go 项目</dt><dd>${esc(i.name)}（127.0.0.1:${i.port} · ${i.running?"运行中":"未就绪"}）</dd>
-      <dt>程序目录</dt><dd>${i.path?copy(i.path,"程序目录"):"未确认"}</dd>
-      <dt>主数据库</dt><dd>${esc(i.main_db)}（${i.db_status==="ok"?"分站注册表正常":"登记待核实"}）</dd>
-      <dt>默认主站</dt><dd>${i.host_only||!i.default_domain?"仅作为多站宿主运行（未绑定独立域名）":esc(i.default_domain)}
-      ${primary?.issues?.length?notice(primary.issues.join("、"),true):""}</dd></dl>
+      <div class="topology">
+        <div class="topo-node">${icon("globe")}<small>宝塔反代</small><b>${count} 个分站</b></div>
+        ${icon("arrow")}
+        <div class="topo-node is-core">${icon("server")}<small>Go 实例</small><b>127.0.0.1:${i.port}</b><span>${status(i)}</span></div>
+        ${icon("arrow")}
+        <div class="topo-node">${icon("database")}<small>主数据库</small><b class="mono">${esc(i.main_db)}</b></div>
+      </div>
+      <dl class="host-meta"><dt>项目名称</dt><dd><b class="mono">${esc(i.name)}</b></dd>
+      <dt>程序目录</dt><dd>${i.path?copyPath(i.path,"程序目录"):'<span class="muted">未确认</span>'}</dd>
+      <dt>注册状态</dt><dd>${i.db_status==="ok"?'<span class="meta-ok"><i class="dot"></i>websites 表读写就绪</span>':'<span class="unknown">主库连接或权限待核实</span>'}</dd>
+      ${hostMode
+        ? `<dt>主站域名</dt><dd><span class="meta-pill">未绑定</span><span class="muted">仅作为多站共享宿主运行</span></dd>`
+        : `<dt>主站域名</dt><dd><span class="mono">${esc(i.default_domain)}</span>${primary?.issues?.length?notice(primary.issues.join("、"),true):""}</dd>`}</dl>
       ${state.evidence?.length?`<section class="evidence"><h3>探测说明</h3>${state.evidence.map(x=>`<p>${esc(x)}</p>`).join("")}</section>`:""}
-      ${btn("manual","补录实例","btn text",disabled(builder))}
+      <div class="drawer-aux"><span>需要管理其他目录的 Go 实例？</span>${btn("manual","手动指定实例","recheck-link",disabled(builder))}</div>
       <h2 class="recent">最近操作记录</h2><ol>${entries}</ol>${entries?"":"暂无操作记录"}</aside>`);
     wrap.inert = true;
-    $(".ad-drawer button").focus();
+    $(".ad-drawer").focus({preventScroll:true});
   }
   function dismiss() {
     $(".ad-drawer")?.remove();
@@ -354,8 +375,28 @@
     if (dialog.open || busy) return;
     const drawer = $(".ad-drawer");
     if (drawer && e.key === "Tab") {
-      const controls = $$("button:enabled", drawer), edge = e.shiftKey ? controls[0] : controls.at(-1);
-      if (document.activeElement === edge) { e.preventDefault(); (e.shiftKey ? controls.at(-1) : controls[0]).focus(); }
+      const controls = $$("button:enabled", drawer);
+      if (controls.length) {
+        if (document.activeElement === drawer) {
+          e.preventDefault();
+          (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+        } else {
+          const edge = e.shiftKey ? controls[0] : controls.at(-1);
+          if (document.activeElement === edge) {
+            e.preventDefault();
+            (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+          }
+        }
+      }
+    }
+    if (e.key === "Escape" && document.activeElement === field("query") && context().query) {
+      e.preventDefault();
+      e.stopPropagation();
+      context().query = "";
+      context().scroll = 0;
+      render();
+      field("query")?.focus();
+      return;
     }
     if (e.key === "Escape" && (drawer || builder)) {
       e.preventDefault();
@@ -364,8 +405,28 @@
     }
   });
 
+  document.addEventListener("keydown", e => {
+    if (!root.isConnected || dialog.open || busy || $(".ad-drawer")) return;
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const ae = document.activeElement;
+      if (ae && ae.closest("input,textarea,select,[contenteditable]")) return;
+      const q = field("query");
+      if (!q) return;
+      e.preventDefault();
+      q.focus();
+      q.select();
+    }
+  });
+
   const createNote = () => state.writable ? "创建空库、目录与反代，上传文件并导入 SQL 后启用" :
     "仅预览 · 全机占用未核实　" + (state.notice || "当前为只读模式");
+
+  function fitDomains() {
+    const el = field("domains");
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(Math.max(el.scrollHeight + 2, 46), 118) + "px";
+  }
 
   async function cancelCreate(silent=false) {
     clearTimeout(builder?.timer);
@@ -383,12 +444,13 @@
     const panel = document.createElement("section");
     panel.className = "workbench";
     panel.innerHTML = `<div class="between"><h2>批量新建分站</h2><small>一行一个域名，根域自动绑定 www</small></div>
-      <textarea id="ad-domains" rows="3" aria-label="域名清单" placeholder="例如 abc.com 或 sub.abc.com，支持多行粘贴" autocomplete="off" spellcheck="false"></textarea>
+      <textarea id="ad-domains" rows="2" aria-label="域名清单" placeholder="例如 abc.com 或 sub.abc.com，支持多行粘贴" autocomplete="off" spellcheck="false"></textarea>
       <div id="ad-preview"></div><div class="actions"><span id="ad-action-note" role="status">${esc(createNote())}</span>
       ${btn("cancelCreate","取消")}${state.writable?btn("submitCreate","创建 0 个分站","btn primary","disabled"):""}</div>`;
     builder = {panel, seq:0, edits:new Map(), domains:[], lines:[], rows:[], ready:false};
     await transition(() => {
       render();
+      fitDomains();
       field("domains").focus();
     });
   }
@@ -449,11 +511,12 @@
         if (!r.domain) return `<div class="ad-map invalid"><span class="bad">第 ${i+1} 行　${esc(r.fields.url)}</span>${remove}</div>`;
         const edits = b.edits.get(r.domain) || {};
         const cell = (key, col) => {
+          const edited = Object.prototype.hasOwnProperty.call(edits, key);
           const v = edits[key] ?? r[key], issue = r.fields[key];
-          const attrs = `id="ad-${key}-${i}" data-index="${i}" data-prop="${key}" aria-label="第 ${i+1} 行${cols[col]}" aria-invalid="${!!issue}"`;
-          const control = key === "scheme" ? `<div class="inline"><select ${attrs}>${["https","http"].map(p=>`<option ${p===v?"selected":""}>${p}</option>`).join("")}</select><b title="${esc(r.domain)}">${esc(r.domain)}</b></div>` :
+          const attrs = `id="ad-${key}-${i}" data-index="${i}" data-prop="${key}" aria-label="第 ${i+1} 行${cols[col]}" aria-invalid="${!!issue}"${edited && key !== "scheme" && key !== "dir" ? ' data-edited="1"' : ""}`;
+          const control = key === "scheme" ? `<div class="url-cell"><select ${attrs}>${["https","http"].map(p=>`<option ${p===v?"selected":""}>${p}</option>`).join("")}</select><span class="url-sep">://</span><b title="${esc(r.domain)}">${esc(r.domain)}</b></div>` :
             `<input ${attrs} value="${esc(Array.isArray(v)?v.join(", "):v)}" autocomplete="off" spellcheck="false">`;
-          const content = key === "dir" ? `<div class="compound"><span>/www/wwwroot/</span>${control}</div>` : control;
+          const content = key === "dir" ? `<div class="compound"${edited?' data-edited="1"':""}><span>/www/wwwroot/</span>${control}</div>` : control;
           return `<div>${content}${issue?`<small class="bad">${esc(issue)}</small>`:""}</div>`;
         };
         return `<div class="ad-map">${cell("scheme",0)}${cell("hosts",1)}${cell("db",2)}${cell("dir",3)}<span class="remark">${esc(r.remark||r.dir)}</span>${remove}</div>`;
@@ -470,7 +533,7 @@
 
   async function submitPlan(rows) {
     if (!rows?.length) return;
-    if (stale) return toast("请先刷新后再创建");
+    if (stale) return toast("请先刷新后再创建", true);
     const area = builder?.panel || $(".body", dialog);
     area.inert = true;
     let results;
@@ -531,7 +594,7 @@
     await refresh();
     const inst = instance();
     const rows = (inst?.sites || []).filter(s => ids.includes(s.id) && s.todo);
-    if (!rows.length) return toast("待启用清单已变化，请核对最新列表");
+    if (!rows.length) return toast("待启用清单已变化，请核对最新列表", true);
     const neighbors = (inst?.sites || []).filter(s => !s.todo && s.checks?.[0] === "ok").length;
     const chosen = () => $$(".ad-activate:checked", dialog).map(el => Number(el.value));
     const sync = () => {
@@ -608,7 +671,7 @@
             const range = document.createRange(); range.selectNodeContents(target);
             const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
           }
-          toast("复制受限，请手动复制");
+          toast("复制受限，请手动复制", true);
         }
         return;
       }
@@ -639,6 +702,7 @@
         builder.domains.splice(id, 1);
         builder.lines.splice(id, 1);
         field("domains").value = builder.lines.join("\n");
+        fitDomains();
         field("domains").focus({preventScroll:true});
         return queuePlan(true, 0);
       case "retryPlan": return queuePlan(true, 0);
@@ -654,13 +718,18 @@
     }
   }
 
-  async function guarded(fn) {
+  async function guarded(fn, trigger=null) {
     if (busy) return;
     busy = true;
     root.setAttribute("aria-busy", "true");
+    if (trigger?.isConnected) trigger.dataset.busy = "1";
     try { await fn(); }
     catch (error) { fail(error); }
-    finally { busy = false; root.removeAttribute("aria-busy"); }
+    finally {
+      busy = false;
+      root.removeAttribute("aria-busy");
+      if (trigger?.isConnected) delete trigger.dataset.busy;
+    }
   }
 
   root.addEventListener("click", e => {
@@ -674,18 +743,19 @@
     if (!el || el.disabled) return;
     if (el.classList.contains("data") && window.getSelection()?.toString().trim()) return;
     const raw = el.dataset.id, id = raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : raw;
-    guarded(() => perform(el.dataset.a, id, el));
+    guarded(() => perform(el.dataset.a, id, el), el);
   });
 
   root.addEventListener("input", e => {
     const el = e.target;
-    if (builder && el === field("domains")) return queuePlan(true);
+    if (builder && el === field("domains")) { fitDomains(); return queuePlan(true); }
     if (builder && el.dataset.prop) {
       const dom = builder.domains[el.dataset.index], prop = el.dataset.prop;
       if (!dom) return;
       const edits = builder.edits.get(dom) || {};
       edits[prop] = prop === "hosts" ? el.value.split(/[,，]/).map(s => s.trim()) : el.value;
       builder.edits.set(dom, edits);
+      if (prop !== "scheme") (el.closest(".compound") || el).dataset.edited = "1";
       return queuePlan(false);
     }
     if (el === field("query") && !e.isComposing) {
