@@ -22,7 +22,7 @@ MANIFEST = (
     "static/app.js",
     *(
         "dockcore/" + name + ".py"
-        for name in "__init__ baota_acl reconcile state".split()
+        for name in "__init__ baota_acl importer reconcile state".split()
     ),
 )
 

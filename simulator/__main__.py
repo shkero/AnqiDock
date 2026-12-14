@@ -2,8 +2,10 @@
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 from pathlib import Path
+import re
 import tempfile
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -13,6 +15,46 @@ from .host import LabHost
 
 WEB = Path(__file__).resolve().parents[1] / "anqidock"
 FILES = {"/anqidock/static/app.css": "text/css", "/anqidock/static/app.js": "text/javascript"}
+_MULTIPART_MAX = 5 * 1024 * 1024
+
+
+def _parse_multipart(content_type, raw_body):
+    m = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', content_type, re.I)
+    if not m:
+        raise ValueError("missing boundary")
+    boundary = (m.group(1) or m.group(2)).encode("latin-1")
+    delim = b"--" + boundary
+    form, files = {}, {}
+    for part in raw_body.split(delim)[1:]:
+        if part.startswith(b"--") or not part.strip():
+            continue
+        if part.startswith(b"\r\n"):
+            part = part[2:]
+        elif part.startswith(b"\n"):
+            part = part[1:]
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+        elif part.endswith(b"\n"):
+            part = part[:-1]
+        head_raw, sep, content = part.partition(b"\r\n\r\n")
+        if not sep:
+            head_raw, sep, content = part.partition(b"\n\n")
+        if not sep:
+            continue
+        cd = ""
+        for line in head_raw.decode("latin-1").splitlines():
+            k, _, v = line.partition(":")
+            if k.strip().lower() == "content-disposition":
+                cd = v.strip()
+        nm = re.search(r'name="([^"]+)"', cd)
+        if not nm:
+            continue
+        field = nm.group(1)
+        if "filename=" in cd:
+            files[field] = io.BytesIO(content)
+        else:
+            form[field] = content.decode("utf-8")
+    return form, files
 
 
 def make_server(host, port=0):
@@ -65,11 +107,19 @@ def make_server(host, port=0):
             ):
                 return self.reply("{}", status=403)
             try:
+                ctype = str(self.headers.get("Content-Type") or "")
+                is_mp = ctype.lower().startswith("multipart/form-data")
+                max_len = _MULTIPART_MAX if is_mp else 65536
                 length = int(self.headers.get("Content-Length") or "0")
-                if length < 1 or length > 65536:
+                if length < 1 or length > max_len:
                     return self.reply("{}", status=413)
+                raw_body = self.rfile.read(length)
                 args = {k: v[-1] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
-                form = {k: v[-1] for k, v in parse_qs(self.rfile.read(length).decode("utf-8"), keep_blank_values=True).items()}
+                if is_mp:
+                    form, files = _parse_multipart(ctype, raw_body)
+                else:
+                    form = {k: v[-1] for k, v in parse_qs(raw_body.decode("utf-8"), keep_blank_values=True).items()}
+                    files = {}
                 req = SimpleNamespace(
                     method="POST",
                     path=parsed.path,
@@ -77,6 +127,7 @@ def make_server(host, port=0):
                     host=address,
                     args=args,
                     form=form,
+                    files=files,
                     headers=self.headers,
                 )
                 result = anqidock_main.respond(anqidock_main._management, req, session, host.service)

@@ -1124,6 +1124,267 @@
   font-style: italic;
 }
 
+/* 11b. Inline Import Bay (Write-Once Tenant Hydration) */
+#anqidock .stage[data-drag="1"] {
+  border-color: var(--intent-action);
+  background: var(--intent-action-surface);
+  box-shadow: inset var(--rail-w) 0 0 var(--intent-action);
+}
+
+#anqidock .import-bay {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin-top: 2px;
+  padding: 12px 14px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#anqidock .import-bay[inert] {
+  position: relative;
+  opacity: 0.68;
+  cursor: progress;
+}
+
+#anqidock .import-bay[inert]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 8;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--intent-action), transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  animation:
+    ad-busy-show 0.12s linear 150ms forwards,
+    ad-busy-sweep 0.95s var(--ease-out) 150ms infinite;
+}
+
+#anqidock .import-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+#anqidock .import-head strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+#anqidock .dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  padding: 16px 14px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: border-color 0.14s var(--ease-out), background-color 0.14s var(--ease-out);
+}
+
+#anqidock .dropzone:hover,
+#anqidock .stage[data-drag="1"] .dropzone,
+#anqidock .dropzone[data-drag="1"] {
+  border-color: var(--intent-action);
+  background: var(--intent-action-surface);
+  color: var(--ink-primary);
+}
+
+#anqidock .dropzone .i {
+  width: 22px;
+  height: 22px;
+  color: var(--intent-action);
+}
+
+#anqidock .dropzone strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+#anqidock .dropzone small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+#anqidock .import-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#anqidock .import-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@container anqi (max-width: 760px) {
+  #anqidock .import-slots {
+    grid-template-columns: 1fr;
+  }
+}
+
+#anqidock .import-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+}
+
+#anqidock .import-slot.empty {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+#anqidock .import-slot .slot-body {
+  flex: 1;
+  min-width: 0;
+}
+
+#anqidock .import-slot .slot-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+#anqidock .import-slot .slot-file {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#anqidock .import-slot .slot-meta {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+#anqidock .import-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+}
+
+#anqidock .import-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+#anqidock .import-progress-row b {
+  font-variant-numeric: tabular-nums;
+  color: var(--intent-action);
+}
+
+#anqidock .import-meter {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+#anqidock .import-meter-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--intent-action);
+  border-radius: var(--radius-pill);
+  transition: width 0.14s var(--ease-out);
+}
+
+#anqidock .preflight-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface-raised);
+  border: 1px solid var(--state-ok-border);
+  border-radius: var(--radius-sm);
+}
+
+#anqidock .preflight-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+#anqidock .preflight-row > span:first-child {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#anqidock .preflight-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+#anqidock .preflight-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+#anqidock .import-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#anqidock .import-foot .actions {
+  margin-left: auto;
+}
+
 /* 12. Main Reconciliation Listing (Dark-Cockpit & Master-Detail Fusion) */
 #anqidock .listing {
   display: flex;
@@ -2393,7 +2654,8 @@
   }
 
   #anqidock .inset,
-  #anqidock .workbench {
+  #anqidock .workbench,
+  #anqidock .import-bay {
     transition: opacity 0.14s var(--ease-out), transform 0.14s var(--ease-out);
   }
 
@@ -2411,7 +2673,8 @@
 
   @starting-style {
     #anqidock .inset,
-    #anqidock .workbench {
+    #anqidock .workbench,
+    #anqidock .import-bay {
       opacity: 0;
       transform: translateY(-4px);
     }
@@ -2455,7 +2718,8 @@
     animation: ad-busy-show 0.01ms linear 180ms forwards;
   }
   #anqidock #ad-preview[inert]::before,
-  #anqidock .workbench[inert]::before {
+  #anqidock .workbench[inert]::before,
+  #anqidock .import-bay[inert]::before {
     background: var(--intent-action);
     background-size: 100% 100%;
     animation: ad-busy-show 0.01ms linear 150ms forwards;

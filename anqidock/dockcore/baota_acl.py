@@ -12,13 +12,15 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import stat
 import string
+import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
 
-from . import reconcile
+from . import importer, reconcile
 from .reconcile import Denied, folder, identifier, number, require
 
 try:
@@ -620,6 +622,88 @@ class BaotaRuntime(object):
         except Exception:
             raise Denied("重启宝塔 Go 项目失败") from None
 
+    @staticmethod
+    def _cnf_quote(val):
+        text = str(val or "")
+        require("\n" not in text and "\r" not in text and "\x00" not in text, "数据库凭据包含非法换行符")
+        return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    def import_subsite_sql(self, sub_mysql, sql_path, temp_dir, timeout=120):
+        """Stream-import SQL into a new subsite DB via local `mysql` with 0600 extra-file."""
+        host = str(sub_mysql.get("host") or "127.0.0.1").strip() or "127.0.0.1"
+        require(reconcile.is_local_host(host), "拒绝向非本机数据库导入")
+        connect_host = "127.0.0.1" if host.lower() in ("", "localhost") else host.strip("[]")
+        port = int(sub_mysql.get("port") or DEFAULT_MYSQL_PORT)
+        db_name = str(sub_mysql.get("database") or "").strip()
+        user = str(sub_mysql.get("user") or "").strip()
+        password = str(sub_mysql.get("password") or "")
+        require(bool(db_name) and bool(user), "分站数据库参数不完整")
+
+        mysql_bin = None
+        for cand in (
+            "/www/server/mysql/bin/mysql",
+            "/www/server/mysql/bin/mariadb",
+            shutil.which("mysql"),
+            shutil.which("mariadb"),
+        ):
+            if cand and os.path.isfile(cand):
+                mysql_bin = cand
+                break
+        require(mysql_bin is not None, "未找到本机 mysql/mariadb 客户端程序")
+
+        cnf_path = os.path.join(str(temp_dir), ".my_" + secrets.token_hex(8) + ".cnf")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(cnf_path, flags, 0o600)
+        try:
+            if os.name == "posix":
+                os.fchmod(fd, 0o600)
+            cnf_text = (
+                "[client]\n"
+                + "host=" + self._cnf_quote(connect_host) + "\n"
+                + "port=" + str(port) + "\n"
+                + "user=" + self._cnf_quote(user) + "\n"
+                + "password=" + self._cnf_quote(password) + "\n"
+                + "default-character-set=utf8mb4\n"
+            )
+            os.write(fd, cnf_text.encode("utf-8"))
+        finally:
+            os.close(fd)
+
+        try:
+            cmd = [
+                mysql_bin,
+                "--defaults-extra-file=" + cnf_path,
+                "--binary-mode",
+                "--local-infile=0",
+                "--default-character-set=utf8mb4",
+                db_name,
+            ]
+            with open(str(sql_path), "rb") as sql_fh:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=sql_fh,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    shell=False,
+                    timeout=timeout,
+                )
+            if proc.returncode != 0:
+                err_txt = (proc.stderr or b"").decode("utf-8", errors="ignore").lower()
+                if "utf8mb4_0900_ai_ci" in err_txt or "unknown collation" in err_txt:
+                    raise Denied("SQL 包含目标 MySQL 版本不支持的排序规则（如 utf8mb4_0900_ai_ci），请兼容导出后重试")
+                if "access denied" in err_txt:
+                    raise Denied("分站数据库账号认证失败，无法导入 SQL")
+                raise Denied("执行 SQL 导入失败，请检查转储结构与 MySQL 兼容性")
+        except subprocess.TimeoutExpired:
+            raise Denied("SQL 导入超时（超过 " + str(timeout) + " 秒），已自动回滚") from None
+        except OSError:
+            raise Denied("调用本机 MySQL 客户端执行导入失败") from None
+        finally:
+            try:
+                os.unlink(cnf_path)
+            except OSError:
+                pass
+
 
 class PanelService(object):
     """Imperative shell orchestrating read-only inspection and idempotent single-host writes."""
@@ -638,6 +722,7 @@ class PanelService(object):
         poll_interval=0.2,
     ):
         self.store = store
+        self.uploads = importer.UploadManager(self.store.base / "uploads", clock=self.store.clock)
         self.runtime = runtime if runtime is not None else BaotaRuntime()
         self.wwwroot_dir = _strip_trail(wwwroot_dir)
         self.allowed_roots = tuple(allowed_roots) if allowed_roots is not None else None
@@ -1200,14 +1285,17 @@ class PanelService(object):
     def _clean_stubs(self, phys_dir):
         if not os.path.isdir(phys_dir):
             return
-        for entry in list(os.scandir(phys_dir)):
+        with os.scandir(phys_dir) as entries_it:
+            entries = list(entries_it)
+        for entry in entries:
             if entry.name in _BENIGN_NEW_ENTRIES:
                 continue
             if entry.name.lower() in _BOILERPLATE_STUBS and not entry.is_symlink() and entry.is_file(follow_symlinks=False):
                 os.unlink(entry.path)
-        for entry in os.scandir(phys_dir):
-            if entry.name not in _BENIGN_NEW_ENTRIES:
-                raise Denied("新站目录存在非预期文件，已中止：" + entry.name)
+        with os.scandir(phys_dir) as entries_it:
+            for entry in entries_it:
+                if entry.name not in _BENIGN_NEW_ENTRIES:
+                    raise Denied("新站目录存在非预期文件，已中止：" + entry.name)
 
     def _ensure_single_prepared(self, uid, meta, row):
         """Level-triggered idempotent convergence for one prepared subsite."""
@@ -1404,6 +1492,334 @@ class PanelService(object):
             require(pending is not None, "待导入站点不存在")
             pending["failed"] = False
             self.store.upsert_pending(pending)
+
+    def _assert_empty_waiting_slot(self, uid, sid):
+        require(self.writable, "当前环境不支持写入操作")
+        sid = number(sid, 2, 2**32 - 1)
+        pending = self.store.find_pending(uid, sid)
+        require(pending is not None, "仅允许对新建待导入分站执行导入")
+        meta, _, _ = self._resolve_instance_ctx(uid)
+        disc = self.discover()
+        inst = next((x for x in disc["instances"] if x["id"] == uid), None)
+        require(inst is not None, "实例状态不可用")
+        site = next((s for s in inst["sites"] if s["id"] == sid), None)
+        require(
+            site is not None and site.get("stage") == "waiting" and not site.get("stale"),
+            "仅允许对处于待导入（waiting）状态的空分站执行导入",
+        )
+
+        sub_pwd = self.runtime.get_db_password(pending["db"])
+        require(bool(sub_pwd), "无法读取新建分站数据库凭据")
+        sub_mysql = {
+            "database": pending["db"],
+            "user": pending["db"],
+            "password": sub_pwd,
+            "host": meta["mysql"].get("host") or "127.0.0.1",
+            "port": meta["mysql"].get("port") or DEFAULT_MYSQL_PORT,
+        }
+        sub_check = self._query_subsite_readonly(sub_mysql)
+        require(
+            sub_check.get("state") == "ok" and sub_check.get("empty") is True,
+            "分站数据库非空，出于保护策略已拒绝覆盖",
+        )
+
+        phys_root = self._physical_root(pending["dir"])
+        require(os.path.isdir(phys_root) and not os.path.islink(phys_root), "网站目录状态异常")
+        with os.scandir(phys_root) as entries_it:
+            for entry in entries_it:
+                if entry.name in _BENIGN_NEW_ENTRIES:
+                    continue
+                if entry.name.lower() in _BOILERPLATE_STUBS and not entry.is_symlink() and entry.is_file(follow_symlinks=False):
+                    continue
+                raise Denied("网站目录已存在非空内容（" + entry.name + "），仅支持空分站导入")
+
+        target_url = pending["scheme"] + "://" + pending["domain"]
+        return meta, pending, sub_mysql, phys_root, target_url
+
+    def _prepare_session_artifacts(self, sess_dir, sess_meta, pending):
+        slots = sess_meta.get("slots") or {}
+        require("archive" in slots, "缺少网站程序压缩包")
+        for slot_name, s_info in slots.items():
+            require(s_info.get("done") is True, "上传分片尚未完成：" + slot_name)
+            bpath = sess_dir / (slot_name + ".bin")
+            require(
+                bpath.is_file() and not bpath.is_symlink() and os.path.getsize(str(bpath)) == int(s_info.get("size") or 0),
+                "上传文件不完整：" + slot_name,
+            )
+
+        arc_path = sess_dir / "archive.bin"
+        has_ext_sql = "sql" in slots
+        arc_report = importer.inspect_archive(
+            arc_path,
+            has_external_sql=has_ext_sql,
+            orig_name=slots["archive"]["name"],
+        )
+        prepared_sql = sess_dir / "prepared.sql"
+        if has_ext_sql:
+            importer.materialize_sql_file(sess_dir / "sql.bin", slots["sql"]["name"], prepared_sql)
+        else:
+            importer.extract_embedded_sql(arc_path, arc_report["kind"], arc_report["embedded_sql_raw"], prepared_sql)
+
+        sql_report = importer.inspect_sql_file(prepared_sql, pending["db"])
+        active_tpl = sql_report.get("active_template") or ""
+        if active_tpl and active_tpl not in set(arc_report["templates"]):
+            raise Denied("SQL 启用模板 template/" + active_tpl + " 不在程序压缩包内，请核对文件配对")
+        return arc_path, prepared_sql, arc_report, sql_report
+
+    def import_init(self, data):
+        uid = data.get("uid")
+        sid = number(data.get("site"), 2, 2**32 - 1)
+        self._assert_empty_waiting_slot(uid, sid)
+        return self.uploads.create_session(uid, sid, data.get("files"))
+
+    def import_chunk(self, data, chunk_bytes):
+        require(self.writable, "当前环境不支持写入操作")
+        uid = data.get("uid")
+        sid = number(data.get("site"), 2, 2**32 - 1)
+        return self.uploads.append_chunk(uid, sid, data.get("upload_id"), data.get("slot"), data.get("offset"), chunk_bytes)
+
+    def import_cancel(self, data):
+        require(self.writable, "当前环境不支持写入操作")
+        uid = data.get("uid")
+        sid = number(data.get("site"), 2, 2**32 - 1)
+        return self.uploads.remove_session(uid, sid, data.get("upload_id"))
+
+    def import_preflight(self, data):
+        uid = data.get("uid")
+        sid = number(data.get("site"), 2, 2**32 - 1)
+        upload_id = data.get("upload_id")
+        _, pending, _, _, target_url = self._assert_empty_waiting_slot(uid, sid)
+        with self.uploads._guard:
+            sess_dir, sess_meta = self.uploads.load_session(uid, sid, upload_id)
+            _, _, arc_report, sql_report = self._prepare_session_artifacts(sess_dir, sess_meta, pending)
+            report = {
+                "upload_id": upload_id,
+                "mode": arc_report["mode"],
+                "archive_kind": arc_report["kind"],
+                "strip_prefix": arc_report["strip_prefix"],
+                "strip_parts": arc_report["strip_parts"],
+                "file_count": arc_report["file_count"],
+                "extracted_bytes": arc_report["extracted_bytes"],
+                "filtered": arc_report["filtered"],
+                "templates": arc_report["templates"],
+                "embedded_sql": arc_report["embedded_sql_name"],
+                "table_count": sql_report["table_count"],
+                "active_template": sql_report["active_template"],
+                "source_url": sql_report["source_url"],
+                "target_url": target_url,
+            }
+            sess_meta["preflight"] = report
+            self.uploads.save_session(sess_dir, sess_meta)
+            return report
+
+    def _rehome_subsite_settings(self, sub_mysql, target_url, valid_templates):
+        st, conn, err = self._connect_mysql(sub_mysql, autocommit=False)
+        require(st == "ok" and conn is not None, err or "导入后无法连接分站数据库")
+        cur = None
+        try:
+            cur = conn.cursor()
+            cur.execute("SHOW TABLES")
+            tables = set()
+            for item in cur.fetchall() or []:
+                val = next(iter(item.values())) if isinstance(item, dict) and item else (item[0] if item else "")
+                if val:
+                    tables.add(str(val).strip().lower())
+            require("settings" in tables and "admins" in tables, "导入的 SQL 缺少 settings/admins 核心表")
+
+            cur.execute("SELECT COUNT(*) AS cnt FROM `admins`")
+            adm = cur.fetchone()
+            admin_cnt = int((next(iter(adm.values())) if isinstance(adm, dict) else adm[0]) or 0) if adm else 0
+            require(admin_cnt > 0, "导入的 SQL 中 admins 表无管理员记录")
+
+            cur.execute("SELECT `key`, `value` FROM `settings` WHERE `key` = 'system'")
+            rows = _rows_as_dicts(cur, cur.fetchall(), ("key", "value"))
+            raw_sys = str((rows[0].get("value") if rows else "") or "").strip()
+            require(bool(raw_sys), "导入的 SQL 缺少 settings.system 系统配置")
+            try:
+                sys_cfg = json.loads(raw_sys)
+            except ValueError:
+                raise Denied("导入的 settings.system JSON 格式无效") from None
+            require(isinstance(sys_cfg, dict), "导入的 settings.system 格式无效")
+
+            tpl = str(sys_cfg.get("template_name") or "").strip() or "default"
+            require(tpl in set(valid_templates or ()), "库内启用模板 template/" + tpl + " 不存在于程序压缩包内")
+
+            old_base = str(sys_cfg.get("base_url") or "").strip()
+            old_parsed = reconcile.parse_base_url(old_base)
+            old_host = old_parsed["host"] if old_parsed.get("ok") else ""
+            if not old_host and old_base:
+                try:
+                    u_old = urlsplit(old_base if "://" in old_base else "http://" + old_base)
+                    old_host = (u_old.hostname or "").strip().lower()
+                except ValueError:
+                    old_host = ""
+
+            sys_cfg["base_url"] = target_url
+            for key in ("front_url", "mobile_url", "admin_url"):
+                extra_val = str(sys_cfg.get(key) or "").strip()
+                if not extra_val:
+                    continue
+                try:
+                    u_ex = urlsplit(extra_val if "://" in extra_val else "http://" + extra_val)
+                    ex_host = (u_ex.hostname or "").strip().lower()
+                except ValueError:
+                    ex_host = ""
+                if ex_host and (reconcile.is_local_host(ex_host) or (old_host and ex_host == old_host)):
+                    sys_cfg[key] = ""
+
+            updated_json = json.dumps(sys_cfg, ensure_ascii=False, separators=(",", ":"))
+            cur.execute("UPDATE `settings` SET `value` = %s WHERE `key` = 'system'", (updated_json,))
+            conn.commit()
+        except Denied:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise Denied("自动对齐新站域名设置失败") from None
+        finally:
+            for obj in (cur, conn):
+                if obj is not None:
+                    try:
+                        obj.close()
+                    except Exception:
+                        pass
+
+        readback = self._query_subsite_readonly(sub_mysql)
+        require(
+            readback.get("state") == "ok" and not readback.get("empty") and readback.get("base_url") == target_url,
+            "域名对齐后回读核验未通过",
+        )
+        return tpl, old_base
+
+    def _rollback_subsite_import(self, sub_mysql, stage_dir, promoted_paths):
+        importer._rmtree_safe(stage_dir)
+        for p in promoted_paths:
+            if os.path.basename(p) in _BENIGN_NEW_ENTRIES:
+                continue
+            try:
+                importer._rmtree_safe(p)
+            except OSError:
+                pass
+        st, conn, _ = self._connect_mysql(sub_mysql, autocommit=False)
+        if st != "ok" or conn is None:
+            return
+        cur = None
+        try:
+            cur = conn.cursor()
+            cur.execute("SHOW FULL TABLES")
+            rows = cur.fetchall() or []
+            views, tables = [], []
+            for row in rows:
+                if isinstance(row, dict):
+                    vals = list(row.values())
+                else:
+                    vals = list(row)
+                if not vals:
+                    continue
+                tname = str(vals[0] or "").strip()
+                ttype = str(vals[1] or "").upper() if len(vals) > 1 else ""
+                if not tname:
+                    continue
+                quoted = "`" + tname.replace("`", "``") + "`"
+                if "VIEW" in ttype:
+                    views.append(quoted)
+                else:
+                    tables.append(quoted)
+            if views or tables:
+                cur.execute("SET FOREIGN_KEY_CHECKS = 0")
+                for v in views:
+                    cur.execute("DROP VIEW IF EXISTS " + v)
+                for t in tables:
+                    cur.execute("DROP TABLE IF EXISTS " + t)
+                cur.execute("SET FOREIGN_KEY_CHECKS = 1")
+                conn.commit()
+        except Exception:
+            pass
+        finally:
+            for obj in (cur, conn):
+                if obj is not None:
+                    try:
+                        obj.close()
+                    except Exception:
+                        pass
+
+    def import_commit(self, data):
+        require(self.writable, "当前环境不支持写入操作")
+        require(data.get("confirmed") is True, "请先确认导入预检信息")
+        uid = data.get("uid")
+        sid = number(data.get("site"), 2, 2**32 - 1)
+        upload_id = data.get("upload_id")
+
+        with self.store.lock(uid + ":site:" + str(sid)):
+            _, pending, sub_mysql, phys_root, target_url = self._assert_empty_waiting_slot(uid, sid)
+            self._clean_stubs(phys_root)
+            with self.uploads._guard:
+                sess_dir, sess_meta = self.uploads.load_session(uid, sid, upload_id)
+                arc_path, prepared_sql, arc_report, _ = self._prepare_session_artifacts(sess_dir, sess_meta, pending)
+
+            www_uid_gid = None
+            if os.name == "posix" and pwd is not None and grp is not None:
+                try:
+                    www_uid_gid = (pwd.getpwnam("www").pw_uid, grp.getgrnam("www").gr_gid)
+                except KeyError:
+                    www_uid_gid = None
+
+            stage_dir = Path(phys_root) / (".anqidock_import_" + upload_id[:12])
+            promoted = []
+            try:
+                importer.extract_archive_to_staging(
+                    arc_path,
+                    arc_report["strip_parts"],
+                    stage_dir,
+                    orig_name=sess_meta["slots"]["archive"]["name"],
+                    chown_uid_gid=www_uid_gid,
+                )
+                self.runtime.import_subsite_sql(sub_mysql, prepared_sql, sess_dir)
+                tpl, _ = self._rehome_subsite_settings(sub_mysql, target_url, arc_report["templates"])
+
+                with os.scandir(str(stage_dir)) as stage_entries:
+                    stage_list = list(stage_entries)
+                for entry in stage_list:
+                    if entry.name in _BENIGN_NEW_ENTRIES:
+                        continue
+                    dst = os.path.join(phys_root, entry.name)
+                    if os.path.lexists(dst):
+                        raise Denied("目标站点目录存在意外冲突条目：" + entry.name)
+                    os.replace(entry.path, dst)
+                    promoted.append(dst)
+                os.rmdir(str(stage_dir))
+            except Exception:
+                try:
+                    self._rollback_subsite_import(sub_mysql, stage_dir, promoted)
+                except Exception:
+                    pass
+                try:
+                    self.uploads.remove_session(uid, sid, upload_id)
+                except Exception:
+                    pass
+                self.store.audit("import", uid, sid, "failed", domain=pending["domain"])
+                raise
+
+            try:
+                self.uploads.remove_session(uid, sid, upload_id)
+            except Exception:
+                pass
+            latest = self.store.find_pending(uid, sid)
+            if latest and latest.get("failed"):
+                latest["failed"] = False
+                self.store.upsert_pending(latest)
+            self.store.audit(
+                "import", uid, sid, "imported",
+                domain=pending["domain"],
+                detail="已导入成品包与数据库 · 模板 " + tpl,
+            )
+            return {"id": sid, "domain": pending["domain"], "template": tpl, "target_url": target_url}
 
     def _insert_active_website(self, meta, pending, password):
         """Deferred registration: write complete `status=1` row to `websites` only at activation time."""

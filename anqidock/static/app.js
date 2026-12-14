@@ -20,19 +20,30 @@
     `<label class="field">${esc(label)}<input id="ad-${id}" type="${type}" value="${esc(value)}" autocomplete="off" ${extra}></label>`;
   const field = id => $("#ad-" + id);
   const value = id => field(id)?.value.trim() || "";
-  const stepText = {prepare:"准备分站", repair:"补建反代", activate:"启用分站", rollback:"回退保护", cleanup:"清理残留"};
+  const stepText = {prepare:"准备分站", import:"导入站点", repair:"补建反代", activate:"启用分站", rollback:"回退保护", cleanup:"清理残留"};
   const siteTitle = s => s.domain || (s.stale ? ([s.name, s.remark].find(x => x && x.includes(".")) || s.name || s.remark) : "") || "地址未确认";
+  const fmtBytes = b => b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
 
-  async function rpc(op, data={}) {
+  async function rpc(op, data={}, extra={}) {
     const headers = {"X-AnqiDock":"1","X-Requested-With":"XMLHttpRequest"};
     if (csrf) headers["X-AnqiDock-CSRF"] = csrf;
     const token = window.jQuery?.ajaxSettings?.headers?.["x-http-token"]
       || window.vite_public_request_token || window.bt?.request_token;
     if (typeof token === "string" && token) headers["x-http-token"] = token;
+    let body;
+    if (extra.chunk) {
+      body = new FormData();
+      body.append("op", op);
+      body.append("payload", JSON.stringify(data));
+      body.append("chunk", extra.chunk, extra.filename || "chunk.bin");
+    } else {
+      body = new URLSearchParams({op, payload:JSON.stringify(data)});
+    }
     const response = await fetch("/plugin?action=a&s=manage&name=anqidock", {
       method:"POST",
       headers,
-      body:new URLSearchParams({op, payload:JSON.stringify(data)}),
+      body,
+      signal: extra.signal,
       credentials:"same-origin",
       cache:"no-store",
     });
@@ -52,7 +63,7 @@
   const wrap = $(".wrap"), dialog = $("dialog");
   const contexts = new Map();
   const copyTimers = new WeakMap();
-  let state, uid, timer, busy=false, modalAction, manual=null, version=0, stale=false, builder=null, returnFocus, drawerTrigger, booted=false;
+  let state, uid, timer, busy=false, modalAction, manual=null, version=0, stale=false, builder=null, importer=null, returnFocus, drawerTrigger, booted=false;
 
   const scope = () => ({...manual, uid});
   const instance = () => state?.instances.find(x => x.id === uid);
@@ -130,6 +141,11 @@
       stale = false;
       state = next;
       uid = instance()?.id || state.instances[0]?.id;
+      if (importer && importer.phase !== "uploading" && importer.phase !== "preflight") {
+        const stillWaiting = next.instances.some(i => i.id === importer.uid &&
+          i.sites.some(s => s.id === importer.siteId && s.stage === "waiting" && !s.stale));
+        if (!stillWaiting) importer = null;
+      }
       render();
     });
   }
@@ -225,18 +241,20 @@
     const labels = {waiting:"待导入", ready:"待启用", mismatch:"地址不符", failed:"验站未通过", incomplete:"待核对"};
     const folded = foldable && context().folded?.has(s.id);
     const waiting = s.stage === "waiting", ready = activatable(s);
+    const canImport = waiting && !s.stale && state.writable;
+    const bayOpen = canImport && importer?.siteId === s.id;
     let body = s.stale ? `<p class="bad">${esc(s.progress)}</p>` :
       `${driftDiff(s.target_url, s.actual_url)}<p class="bad">${esc(s.progress)}</p>`;
-    if (waiting) body = `<div class="guide"><span><i>1</i> 数据库 ${copy(s.db,"数据库")}</span><span><i>2</i> 站点目录 ${copyPath(s.root,"站点目录")}</span><span><i>3</i> 上传程序并导入 SQL 后点击核验</span></div>
+    if (waiting) body = `<div class="guide"><span><i>1</i> 数据库 ${copy(s.db,"数据库")}</span><span><i>2</i> 站点目录 ${copyPath(s.root,"站点目录")}</span><span><i>3</i> ${canImport?"拖入或点击上传成品包与 SQL，自动预检并对齐域名":"上传程序并导入 SQL 后点击核验"}</span></div>
       ${s.progress && s.progress !== "文件和 SQL 待导入。" ? `<p>${esc(s.progress)}</p>` : ""}`;
     if (ready) body = `<span class="stage-ok-line">${icon("tick")} 地址核对一致（<code>${esc(s.actual_url)}</code>） · 模板 <code>${esc(s.template)}</code></span>`;
     const tagCls = s.stale ? "stale" : waiting ? "todo" : ready ? "good" : s.stage === "failed" ? "bad" : "warn";
     const title = `<b>${esc(s.domain)}</b><span class="tag ${tagCls}">${s.stale?"残留待办":labels[s.stage]}</span>`;
     const bare = String(s.domain || "").replace(/^www\./i, "");
     const showRemark = waiting && !folded && s.remark && s.remark !== s.domain && s.remark !== bare;
-    return `<article class="stage ${s.stage} ${s.stale?"stale":""}"><div>${foldable?btn("fold",icon(folded?"right":"down")+title,"inline",`data-id="${s.id}" aria-expanded="${!folded}"`):`<div class="inline">${title}</div>`}
+    return `<article class="stage ${s.stage} ${s.stale?"stale":""}" data-stage-id="${s.id}"><div>${foldable?btn("fold",icon(folded?"right":"down")+title,"inline",`data-id="${s.id}" aria-expanded="${!folded}"`):`<div class="inline">${title}</div>`}
       ${showRemark ? `<small>备注 ${esc(s.remark)}</small>` : ""}</div>
-      <div class="progress" ${folded?"hidden":""}>${body}</div><div class="actions">${recheck(s, waiting)}
+      <div class="progress" ${folded?"hidden":""}>${body}</div><div class="actions">${canImport?btn("importToggle",icon(bayOpen?"up":"upload")+(bayOpen?"收起导入":"导入站点包"),bayOpen?"btn":"btn primary",`data-id="${s.id}" ${disabled(stale||!instance().running)}`):""}${recheck(s, waiting && !canImport)}
       ${s.stale && state.writable ? btn("removeStale","移除记录","btn danger-outline",`data-id="${s.id}" ${disabled(stale)}`) : ""}
       ${ready && state.writable ? btn("readySite","核验并启用","btn primary",`data-id="${s.id}" ${disabled(stale||!instance().running)}`) : ""}</div></article>`;
   }
@@ -326,6 +344,10 @@
       $(".workspace").prepend(builder.panel);
       fitDomains();
     }
+    if (importer && !builder && $(".workspace")) {
+      const card = $(`.stage[data-stage-id="${importer.siteId}"]`);
+      if (card) card.appendChild(importer.panel);
+    }
     const box = scrollBox();
     if (box) box.scrollTop = context().scroll;
     if (restore && $("#" + restore)) {
@@ -338,7 +360,7 @@
   function openDrawer(trigger) {
     drawerTrigger = trigger;
     const i = instance(), count = i.sites.filter(s => s.id !== 1 && !s.todo && s.proxy_id).length;
-    const phases = {pending:"待导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", cleaned:"已清理", failed:"未完成"};
+    const phases = {pending:"待导入", imported:"已导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", cleaned:"已清理", failed:"未完成"};
     const entries = (state.audit || []).map(r => `<li><time>${t(r.ts)}</time><div><div class="audit-head"><b>${esc(stepText[r.step])}</b><code class="mono">${esc(r.domain||"#"+r.site)}</code></div>
       <p>${esc(fmtAuditDetail(r.detail))}</p></div><span class="tag ${r.phase==="pending"?"todo":r.phase==="failed"?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
     const primary = i.sites.find(s => s.id === 1);
@@ -632,6 +654,222 @@
     sync();
   }
 
+  function closeImport(silent=false) {
+    if (!importer) return;
+    if (importer.phase === "uploading" || importer.phase === "preflight" || importer.phase === "committing") return;
+    const sid = importer.siteId;
+    const upId = importer.uploadId;
+    const targetUid = importer.uid;
+    importer = null;
+    if (upId) rpc("import_cancel", {uid:targetUid, site:sid, upload_id:upId}).catch(() => {});
+    if (!silent) {
+      render();
+      $(`.stage[data-stage-id="${sid}"] [data-a="importToggle"]`)?.focus({preventScroll:true});
+    }
+  }
+
+  function classifyImportFiles(fileList) {
+    if (!importer) return;
+    const cur = importer;
+    cur.error = "";
+    cur.report = null;
+    if (cur.uploadId) {
+      const staleId = cur.uploadId;
+      cur.uploadId = "";
+      rpc("import_cancel", {uid:cur.uid, site:cur.siteId, upload_id:staleId}).catch(() => {});
+    }
+    for (const f of [...(fileList || [])]) {
+      const low = String(f.name || "").toLowerCase();
+      if (low.endsWith(".tar.gz") || low.endsWith(".tgz") || low.endsWith(".tar") || low.endsWith(".zip")) {
+        cur.archive = f;
+      } else if (low.endsWith(".sql.gz") || low.endsWith(".sql")) {
+        cur.sql = f;
+      } else {
+        cur.error = `不支持的文件类型：${f.name}（仅支持 .zip / .tar.gz / .tgz / .tar 与 .sql / .sql.gz）`;
+      }
+    }
+    cur.phase = "pick";
+    drawImportBay();
+  }
+
+  function drawImportBay() {
+    const cur = importer;
+    if (!cur?.panel) return;
+    const slotHtml = (key, label, file) => file
+      ? `<div class="import-slot">${icon("file")}<div class="slot-body"><div class="slot-label">${esc(label)}</div><div class="slot-file" title="${esc(file.name)}">${esc(file.name)}</div><div class="slot-meta">${fmtBytes(file.size)}</div></div>${btn("importClearSlot", icon("close"), "muted", `data-id="${key}" aria-label="移除${esc(label)}"`)}</div>`
+      : `<div class="import-slot empty">${icon("file")}<div class="slot-body"><div class="slot-label">${esc(label)}</div><div class="slot-meta">${key==="archive"?"必填（可与 SQL 合体单包）":"合体单包可留空"}</div></div></div>`;
+
+    if (cur.phase === "pick") {
+      cur.panel.inert = false;
+      cur.panel.innerHTML = `<div class="import-head"><span><strong>上传本地成品包与数据库</strong> · 自动剥壳、脱敏净化并对齐目标域名</span>${btn("importClose", icon("close"), "muted", 'aria-label="收起导入"')}</div>
+        <div class="dropzone" tabindex="0" role="button" aria-label="点击选择或拖拽程序包和 SQL 文件到此处">${icon("upload")}<strong>拖入站点压缩包与 SQL，或点击此处选择文件</strong><small>支持双文件（.zip/.tar.gz + .sql/.sql.gz）或合体单包 · 单次总上限 512 MB</small><input class="import-input" type="file" multiple accept=".zip,.tar,.gz,.tgz,.sql"></div>
+        <div class="import-slots">${slotHtml("archive", "程序压缩包", cur.archive)}${slotHtml("sql", "数据库 SQL", cur.sql)}</div>
+        ${cur.error ? notice(cur.error, true) : ""}
+        <div class="import-foot"><span class="muted">${cur.archive && !cur.sql ? "单包模式：将从压缩包自动拆出唯一的 .sql/.sql.gz 预检" : "预检阶段不写入站点目录与空库"}</span><div class="actions">${btn("importClose", "取消")}${btn("importStart", "上传并预检", "btn primary", disabled(!cur.archive))}</div></div>`;
+      return;
+    }
+
+    if (cur.phase === "uploading" || cur.phase === "preflight") {
+      cur.panel.inert = false;
+      const pct = cur.total ? Math.min(100, Math.round(cur.sent * 100 / cur.total)) : 0;
+      const label = cur.phase === "uploading" ? "正在分片上传至面板私有暂存区…" : "上传完成，正在体检归档结构与 SQL 安全规则…";
+      cur.panel.innerHTML = `<div class="import-progress"><div class="import-progress-row"><span>${label}</span><b>${pct}% · ${fmtBytes(cur.sent)} / ${fmtBytes(cur.total)}</b></div>
+        <div class="import-meter"><div class="import-meter-fill" style="width:${pct}%"></div></div></div>
+        <div class="import-foot"><span class="muted">尚无任何文件或表写入分站</span><div class="actions">${btn("importCancel", "取消上传")}</div></div>`;
+      return;
+    }
+
+    if (cur.phase === "verified" || cur.phase === "committing") {
+      const r = cur.report;
+      cur.panel.inert = cur.phase === "committing";
+      const stripNote = r.strip_prefix ? ` · 自动剥壳 <code>${esc(r.strip_prefix)}/</code>` : "";
+      const filterRow = r.filtered?.length ? `<div class="preflight-tags">${r.filtered.slice(0, 12).map(x => `<span class="preflight-pill">${esc(x)}</span>`).join("")}${r.filtered.length > 12 ? `<span class="preflight-pill">+${r.filtered.length - 12} 项</span>` : ""}</div>` : '<span class="muted">无需清理冗余杂项</span>';
+      cur.panel.innerHTML = `<div class="import-head"><span><strong>预检通过</strong> · 确认后将解压落盘、导库并对齐目标地址</span>${btn("importClose", icon("close"), "muted", 'aria-label="收起导入"')}</div>
+        <div class="preflight-card">
+          <div class="preflight-row"><span>程序结构</span><div>${r.mode === "single_bundle" ? "合体单包" : "双文件"} · <b>${r.file_count}</b> 个可部署文件（${fmtBytes(r.extracted_bytes)}） · 模板 ${r.templates.map(t => `<code>${esc(t)}</code>`).join(" ")}${stripNote}</div></div>
+          <div class="preflight-row"><span>脱敏过滤</span><div>${filterRow}</div></div>
+          <div class="preflight-row"><span>数据库检验</span><div>已确认 <b>${r.table_count}</b> 张表（含 <code>admins</code> / <code>settings</code>，无跨库高危语句）${r.embedded_sql ? ` · 包内拆出 <code>${esc(r.embedded_sql)}</code>` : ""}</div></div>
+          <div class="preflight-row"><span>域名对齐</span><div>${driftDiff(r.target_url, r.source_url)}<small class="muted">导入后将自动把新库 settings.system.base_url 对齐为 ${esc(r.target_url)}</small></div></div>
+        </div>
+        ${cur.error ? notice(cur.error, true) : ""}
+        <div class="import-foot"><span class="muted">目标仍为空白分站：失败时将自动清表回退</span><div class="actions">${btn("importReset", "重新选包")}${btn("importCommit", cur.phase === "committing" ? "正在导入…" : "确认导入", "btn primary", disabled(cur.phase === "committing"))}</div></div>`;
+    }
+  }
+
+  async function openImportBay(siteId, initialFiles=null) {
+    if (importer?.siteId === siteId && !initialFiles) {
+      return closeImport();
+    }
+    if (importer) closeImport(true);
+    const panel = document.createElement("section");
+    panel.className = "import-bay";
+    panel.setAttribute("aria-label", "分站成品包导入区");
+    importer = {uid, siteId, panel, archive:null, sql:null, phase:"pick", uploadId:"", report:null, error:"", sent:0, total:0, ctrl:null, cancelled:false};
+    const c = context();
+    c.folded?.delete(siteId);
+    await transition(() => {
+      render();
+      if (initialFiles) classifyImportFiles(initialFiles); else drawImportBay();
+    });
+    const card = $(`.stage[data-stage-id="${siteId}"]`);
+    card?.scrollIntoView({block:"nearest"});
+  }
+
+  async function startImportUpload() {
+    const cur = importer;
+    if (!cur?.archive) return;
+    const queue = [{slot:"archive", file:cur.archive}];
+    if (cur.sql) queue.push({slot:"sql", file:cur.sql});
+    const total = queue.reduce((sum, q) => sum + q.file.size, 0);
+    if (total <= 0 || total > 512 * 1024 * 1024) {
+      cur.error = "上传文件总大小须在 1 B 至 512 MB 之间";
+      return drawImportBay();
+    }
+    cur.ctrl = new AbortController();
+    cur.cancelled = false;
+    cur.phase = "uploading";
+    cur.sent = 0;
+    cur.total = total;
+    cur.error = "";
+    drawImportBay();
+    try {
+      const init = await rpc("import_init", {
+        uid: cur.uid,
+        site: cur.siteId,
+        files: queue.map(q => ({slot:q.slot, name:q.file.name, size:q.file.size})),
+      }, {signal: cur.ctrl.signal});
+      cur.uploadId = init.upload_id;
+      const chunkSize = init.chunk_size || 2097152;
+      for (const item of queue) {
+        let offset = 0;
+        while (offset < item.file.size) {
+          if (cur.cancelled || importer !== cur) return;
+          const slice = item.file.slice(offset, offset + chunkSize);
+          await rpc("import_chunk", {
+            uid: cur.uid,
+            site: cur.siteId,
+            upload_id: cur.uploadId,
+            slot: item.slot,
+            offset,
+          }, {chunk: slice, filename: item.file.name, signal: cur.ctrl.signal});
+          offset += slice.size;
+          cur.sent += slice.size;
+          drawImportBay();
+        }
+      }
+      if (cur.cancelled || importer !== cur) return;
+      cur.phase = "preflight";
+      drawImportBay();
+      const report = await rpc("import_preflight", {
+        uid: cur.uid,
+        site: cur.siteId,
+        upload_id: cur.uploadId,
+      }, {signal: cur.ctrl.signal});
+      if (cur.cancelled || importer !== cur) return;
+      cur.phase = "verified";
+      cur.report = report;
+      drawImportBay();
+    } catch (err) {
+      if (cur.cancelled || err?.name === "AbortError") return;
+      if (cur.uploadId) {
+        const upId = cur.uploadId;
+        cur.uploadId = "";
+        rpc("import_cancel", {uid:cur.uid, site:cur.siteId, upload_id:upId}).catch(() => {});
+      }
+      cur.phase = "pick";
+      cur.sent = 0;
+      cur.error = err instanceof Error ? err.message : "上传或预检失败";
+      drawImportBay();
+    }
+  }
+
+  function cancelImportUpload() {
+    const cur = importer;
+    if (!cur) return;
+    cur.cancelled = true;
+    cur.ctrl?.abort();
+    const upId = cur.uploadId;
+    const targetUid = cur.uid;
+    const sid = cur.siteId;
+    cur.uploadId = "";
+    cur.phase = "pick";
+    cur.sent = 0;
+    cur.error = "";
+    drawImportBay();
+    if (upId) rpc("import_cancel", {uid:targetUid, site:sid, upload_id:upId}).catch(() => {});
+    toast("已取消上传");
+  }
+
+  async function commitImport() {
+    const cur = importer;
+    if (!cur?.report?.upload_id) return;
+    cur.phase = "committing";
+    cur.error = "";
+    drawImportBay();
+    try {
+      const payload = {uid:cur.uid, site:cur.siteId, upload_id:cur.report.upload_id, confirmed:true};
+      const tick = ++version;
+      const next = await rpc("import_commit", payload);
+      if (tick === version) {
+        importer = null;
+        await transition(() => {
+          remember();
+          stale = false;
+          state = next;
+          uid = instance()?.id || state.instances[0]?.id;
+          render();
+        });
+      }
+      toast("已导入站点包并对齐域名，可核验启用");
+    } catch (err) {
+      cur.phase = "pick";
+      cur.uploadId = "";
+      cur.report = null;
+      cur.error = err instanceof Error ? err.message : "导入未完成，已回退至空白待导入状态";
+      drawImportBay();
+    }
+  }
+
   async function perform(action, id, trigger) {
     const c = context();
     switch (action) {
@@ -695,6 +933,28 @@
           render();
         });
       case "create": return createForm();
+      case "importToggle": return openImportBay(id);
+      case "importClose": return closeImport();
+      case "importClearSlot":
+        if (importer) {
+          importer[id] = null;
+          importer.error = "";
+          drawImportBay();
+        }
+        return;
+      case "importReset":
+        if (importer) {
+          const oldId = importer.uploadId;
+          importer.uploadId = "";
+          importer.report = null;
+          importer.error = "";
+          importer.phase = "pick";
+          if (oldId) rpc("import_cancel", {uid:importer.uid, site:importer.siteId, upload_id:oldId}).catch(() => {});
+          drawImportBay();
+        }
+        return;
+      case "importStart": return startImportUpload();
+      case "importCommit": return commitImport();
       case "repair": return repairPreview(id);
       case "removeStale": return confirmRemoveStale(id);
       case "removeLine":
@@ -740,10 +1000,59 @@
       return;
     }
     const el = e.target.closest("[data-a]");
+    if (el?.dataset.a === "importCancel") {
+      return cancelImportUpload();
+    }
+    if (e.target.closest(".dropzone") && !el && e.target.tagName !== "INPUT") {
+      $(".import-input", e.target.closest(".dropzone"))?.click();
+      return;
+    }
     if (!el || el.disabled) return;
     if (el.classList.contains("data") && window.getSelection()?.toString().trim()) return;
     const raw = el.dataset.id, id = raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : raw;
     guarded(() => perform(el.dataset.a, id, el), el);
+  });
+
+  root.addEventListener("keydown", e => {
+    const dz = e.target.closest(".dropzone");
+    if (dz && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      $(".import-input", dz)?.click();
+    }
+  });
+
+  root.addEventListener("dragover", e => {
+    const stageEl = e.target.closest(".stage.waiting[data-stage-id]");
+    if (!stageEl || !state?.writable || busy) return;
+    e.preventDefault();
+    stageEl.dataset.drag = "1";
+    const dz = e.target.closest(".dropzone");
+    if (dz) dz.dataset.drag = "1";
+  });
+
+  root.addEventListener("dragleave", e => {
+    const dz = e.target.closest(".dropzone");
+    if (dz && !dz.contains(e.relatedTarget)) delete dz.dataset.drag;
+    const stageEl = e.target.closest(".stage.waiting[data-stage-id]");
+    if (stageEl && !stageEl.contains(e.relatedTarget)) delete stageEl.dataset.drag;
+  });
+
+  root.addEventListener("drop", e => {
+    const stageEl = e.target.closest(".stage.waiting[data-stage-id]");
+    if (!stageEl) return;
+    e.preventDefault();
+    delete stageEl.dataset.drag;
+    const dz = e.target.closest(".dropzone");
+    if (dz) delete dz.dataset.drag;
+    if (!state?.writable || busy) return;
+    const sid = Number(stageEl.dataset.stageId);
+    const files = e.dataTransfer?.files;
+    if (!sid || !files?.length) return;
+    if (importer?.siteId === sid && importer.phase === "pick") {
+      classifyImportFiles(files);
+    } else if (!busy) {
+      guarded(() => openImportBay(sid, files), stageEl);
+    }
   });
 
   root.addEventListener("input", e => {
@@ -774,8 +1083,13 @@
   });
 
   root.addEventListener("change", e => {
+    if (e.target.classList?.contains("import-input")) {
+      if (e.target.files?.length) classifyImportFiles(e.target.files);
+      e.target.value = "";
+      return;
+    }
     if (e.target === field("instance")) {
-      if (busy || builder) { e.target.value = uid; return; }
+      if (busy || builder || importer) { e.target.value = uid; return; }
       transition(() => { remember(); uid = e.target.value; render(); });
     }
   });
@@ -790,7 +1104,7 @@
     const onReturn = () => {
       clearTimeout(returnTimer);
       returnTimer = setTimeout(async () => {
-        const idle = () => root.isConnected && !document.hidden && !busy && !dialog.open && !builder && !$(".ad-drawer") &&
+        const idle = () => root.isConnected && !document.hidden && !busy && !dialog.open && !builder && !importer && !$(".ad-drawer") &&
           !wrap.contains(document.activeElement?.closest("input,select"));
         if (!idle() || !instance()?.sites.some(s => s.todo)) return;
         const tick = ++version, current = uid;

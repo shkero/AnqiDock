@@ -73,7 +73,11 @@ class PanelControllerTests(unittest.TestCase):
         self.assertFalse(self.call()["ok"])
         self.request.headers["Origin"] = "https://panel.example.org"
 
-        for blocked_op in ("apply", "activate", "recheck_site", "remove_stale", "review_activation", "poll", "unknown_op"):
+        for blocked_op in (
+            "apply", "activate", "recheck_site", "remove_stale",
+            "import_init", "import_chunk", "import_preflight", "import_commit", "import_cancel",
+            "review_activation", "poll", "unknown_op",
+        ):
             self.request.form = {"op": blocked_op}
             self.assertFalse(self.call()["ok"])
 
@@ -179,7 +183,10 @@ assert sys.path == before
         }
         self.assertEqual(
             rpc_ops,
-            {"bootstrap", "state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale"},
+            {
+                "bootstrap", "state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale",
+                "import_init", "import_chunk", "import_preflight", "import_commit", "import_cancel",
+            },
         )
 
         defined_icons = set(re.findall(r'id="ad-icon-([a-z-]+)"', html))
@@ -228,6 +235,78 @@ assert sys.path == before
                 plan = post_plugin("plan", {"uid": uid, "items": ["fresh.cn"]}, csrf_token=csrf)
                 self.assertTrue(plan["ok"])
                 self.assertEqual(plan["data"]["rows"][0]["domain"], "www.fresh.cn")
+
+                # Prepare a waiting subsite & execute end-to-end HTTP multipart chunked upload -> preflight -> commit
+                import io
+                prep = post_plugin("apply", {"uid": uid, "kind": "prepare", "rows": plan["data"]["rows"], "confirmed": True}, csrf_token=csrf)
+                self.assertTrue(prep["ok"])
+                sid = prep["data"][0]["id"]
+
+                arc_buf = io.BytesIO()
+                with zipfile.ZipFile(arc_buf, "w") as zf:
+                    zf.writestr("wrapper/public/static/ok.css", "body{margin:0}")
+                    zf.writestr("wrapper/template/default/index.html", "<h1>fresh</h1>")
+                    zf.writestr("wrapper/config.json", '{"mysql":{"password":"secret"}}')
+                arc_bytes = arc_buf.getvalue()
+                sql_bytes = (
+                    "CREATE TABLE `admins` (`id` int);\n"
+                    "INSERT INTO `admins` VALUES (1);\n"
+                    "CREATE TABLE `settings` (`id` int, `key` varchar(64), `value` text);\n"
+                    "INSERT INTO `settings` (`id`,`key`,`value`) VALUES (1,'system','{\"base_url\":\"http://127.0.0.1:8001\",\"template_name\":\"default\"}');\n"
+                ).encode("utf-8")
+
+                def post_chunk(payload_obj, chunk_bytes):
+                    boundary = "----AnqiTestBoundary7e5a"
+                    body = (
+                        f"--{boundary}\r\nContent-Disposition: form-data; name=\"op\"\r\n\r\nimport_chunk\r\n"
+                        f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{json.dumps(payload_obj)}\r\n"
+                        f"--{boundary}\r\nContent-Disposition: form-data; name=\"chunk\"; filename=\"part.bin\"\r\n"
+                        f"Content-Type: application/octet-stream\r\n\r\n"
+                    ).encode("utf-8") + chunk_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+                    req = urllib.request.Request(
+                        base_url + "/plugin?action=a&s=manage&name=anqidock",
+                        data=body,
+                        headers={
+                            "Origin": base_url,
+                            "X-AnqiDock": "1",
+                            "X-AnqiDock-CSRF": csrf,
+                            "Content-Type": f"multipart/form-data; boundary={boundary}",
+                        },
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return json.loads(resp.read().decode("utf-8"))
+
+                init = post_plugin("import_init", {
+                    "uid": uid,
+                    "site": sid,
+                    "files": [
+                        {"slot": "archive", "name": "site.zip", "size": len(arc_bytes)},
+                        {"slot": "sql", "name": "dump.sql", "size": len(sql_bytes)},
+                    ],
+                }, csrf_token=csrf)
+                self.assertTrue(init["ok"])
+                up_id = init["data"]["upload_id"]
+
+                mid = max(1, len(arc_bytes) // 2)
+                c1 = post_chunk({"uid": uid, "site": sid, "upload_id": up_id, "slot": "archive", "offset": 0}, arc_bytes[:mid])
+                self.assertTrue(c1["ok"])
+                c2 = post_chunk({"uid": uid, "site": sid, "upload_id": up_id, "slot": "archive", "offset": mid}, arc_bytes[mid:])
+                self.assertTrue(c2["ok"] and c2["data"]["done"])
+                c3 = post_chunk({"uid": uid, "site": sid, "upload_id": up_id, "slot": "sql", "offset": 0}, sql_bytes)
+                self.assertTrue(c3["ok"] and c3["data"]["done"])
+
+                pre = post_plugin("import_preflight", {"uid": uid, "site": sid, "upload_id": up_id}, csrf_token=csrf)
+                self.assertTrue(pre["ok"])
+                self.assertEqual(pre["data"]["strip_prefix"], "wrapper")
+                self.assertIn("config.json", pre["data"]["filtered"])
+                self.assertEqual(pre["data"]["target_url"], "https://www.fresh.cn")
+
+                com = post_plugin("import_commit", {"uid": uid, "site": sid, "upload_id": up_id, "confirmed": True}, csrf_token=csrf)
+                self.assertTrue(com["ok"])
+                fresh_site = next(s for s in com["data"]["instances"][0]["sites"] if s["id"] == sid)
+                self.assertEqual(fresh_site["stage"], "ready")
+                self.assertEqual(fresh_site["actual_url"], "https://www.fresh.cn")
             finally:
                 server.shutdown()
                 thread.join()

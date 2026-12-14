@@ -23,6 +23,7 @@ _LOCK_GUARD = threading.Lock()
 _ACTIVE_SCOPES = set()
 _AUDIT_PHASES = {
     "prepare": ("pending", "分站资源已准备，等待导入"),
+    "import": ("imported", "已导入站点包与数据库"),
     "activate": ("enabled", "写入主库并刷新实例"),
     "repair": ("repaired", "已恢复宝塔原生反代"),
     "rollback": ("rolled_back", "验站未通过，已回退主库登记"),

@@ -1,8 +1,8 @@
 {
   "name": "anqidock",
   "title": "AnqiDock",
-  "ps": "AnqiCMS 多站点管理，支持批量建站、核验启用与异常清理",
-  "versions": "0.5.1",
+  "ps": "AnqiCMS 多站点管理，支持批量建站、成品包导入、核验启用与异常清理",
+  "versions": "0.6.0",
   "checks": "/www/server/panel/plugin/anqidock/anqidock_main.py",
   "author": "AnqiDock",
   "home": "https://www.anqicms.com/"

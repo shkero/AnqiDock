@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from anqidock.dockcore import baota_acl, reconcile
+from anqidock.dockcore import baota_acl, importer, reconcile
 from anqidock.dockcore.state import StateStore, private_dir
 
 NAMES = (
@@ -342,6 +342,20 @@ class LabHost(object):
                     lab.fault = "startup_failed"
                 return {"status": True}
 
+        def _is_registered_subsite(name):
+            low = str(name or "").strip().lower()
+            for inst in lab.data["instances"].values():
+                for w in inst.get("websites") or []:
+                    raw_m = w.get("mysql")
+                    if isinstance(raw_m, str) and raw_m.strip():
+                        try:
+                            cfg = json.loads(raw_m)
+                        except ValueError:
+                            cfg = {}
+                        if str((cfg or {}).get("database") or "").strip().lower() == low:
+                            return True
+            return False
+
         class _MySQL(object):
             def connect(self, **kw):
                 db_name = kw["database"]
@@ -362,18 +376,40 @@ class LabHost(object):
                     def execute(self, sql, params=()):
                         up = sql.strip().upper()
                         if not is_main:
-                            assert up.startswith(("SELECT ", "SHOW ")), "Subsite DB write forbidden: " + sql
                             sub = lab.data["subsites"][db_name]
-                            if up == "SHOW TABLES":
-                                self.description = [("Tables",)]
-                                self._rows = [(t,) for t in (sub.get("tables") or ())]
-                            elif "FROM `ADMINS`" in up:
-                                self.description = [("cnt",)]
-                                self._rows = [(int(sub.get("admins") or 0),)]
-                            elif "FROM `SETTINGS`" in up:
-                                self.description = [("key",), ("value",)]
-                                self._rows = [(k, json.dumps(v)) for k, v in (sub.get("settings") or {}).items()]
-                            return
+                            if up.startswith(("SELECT ", "SHOW ")):
+                                if up == "SHOW FULL TABLES":
+                                    self.description = [("Tables",), ("Table_type",)]
+                                    self._rows = [(t, "BASE TABLE") for t in (sub.get("tables") or ())]
+                                elif up == "SHOW TABLES":
+                                    self.description = [("Tables",)]
+                                    self._rows = [(t,) for t in (sub.get("tables") or ())]
+                                elif "FROM `ADMINS`" in up:
+                                    self.description = [("cnt",)]
+                                    self._rows = [(int(sub.get("admins") or 0),)]
+                                elif "FROM `SETTINGS`" in up:
+                                    self.description = [("key",), ("value",)]
+                                    self._rows = [(k, json.dumps(v)) for k, v in (sub.get("settings") or {}).items()]
+                                return
+
+                            assert not _is_registered_subsite(db_name), "Subsite DB write forbidden: " + sql
+                            if up.startswith("SET FOREIGN_KEY_CHECKS"):
+                                return
+                            if up.startswith(("DROP TABLE ", "DROP VIEW ")):
+                                tbl_raw = sql.split("EXISTS", 1)[-1].strip().strip("`")
+                                tbl_clean = tbl_raw.replace("``", "`")
+                                cur_tbls = [t for t in (sub.get("tables") or ()) if t.lower() != tbl_clean.lower()]
+                                sub["tables"] = cur_tbls
+                                if not cur_tbls:
+                                    sub["admins"] = 0
+                                    sub["settings"] = {}
+                                lab._save()
+                                return
+                            if up.startswith("UPDATE `SETTINGS`") and params:
+                                sub.setdefault("settings", {})["system"] = json.loads(params[0])
+                                lab._save()
+                                return
+                            raise AssertionError("Subsite DB write forbidden: " + sql)
 
                         inst_rec = lab.data["instances"][db_name]
                         if up.startswith("SHOW COLUMNS FROM WEBSITES"):
@@ -419,7 +455,30 @@ class LabHost(object):
 
                 return _Conn()
 
-        rt = baota_acl.BaotaRuntime(
+        class _LabRuntime(baota_acl.BaotaRuntime):
+            def import_subsite_sql(self, sub_mysql, sql_path, temp_dir, timeout=120):
+                db_name = str(sub_mysql.get("database") or "").strip()
+                sub = lab.data["subsites"].get(db_name)
+                if sub is None:
+                    raise reconcile.Denied("目标数据库不存在")
+                if sub.get("password") and sub_mysql.get("password") != sub["password"]:
+                    raise reconcile.Denied("数据库密码认证失败")
+                if lab.fault == "fail_sql_import":
+                    lab.fault = None
+                    sub["tables"] = ["partial_dirty_table"]
+                    lab._save()
+                    raise reconcile.Denied("模拟导库中途失败")
+                info = importer.inspect_sql_file(sql_path, db_name)
+                sys_cfg = dict(info.get("raw_system") or {
+                    "base_url": info.get("source_url") or "",
+                    "template_name": info.get("active_template") or "default",
+                })
+                sub["tables"] = list(info["tables"])
+                sub["admins"] = 1
+                sub["settings"] = {"system": sys_cfg}
+                lab._save()
+
+        rt = _LabRuntime(
             public_mod=_Pub(),
             pymysql_mod=_MySQL(),
             database_cls=_Db,

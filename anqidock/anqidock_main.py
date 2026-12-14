@@ -23,13 +23,17 @@ if not __package__:
         sys.modules.setdefault(__package__, package)
 
 from .dockcore import baota_acl
+from .dockcore.importer import MAX_CHUNK_BYTES
 from .dockcore.reconcile import Denied, number, require
 from .dockcore.state import StateStore
 
 PRIVATE = Path("/www/server/panel/data/anqidock")
 READONLY_NOTICE = "当前环境仅支持只读查看和建站预览。"
 _READONLY_OPS = ("state", "discover", "plan")
-_WRITABLE_OPS = ("state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale")
+_WRITABLE_OPS = (
+    "state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale",
+    "import_init", "import_chunk", "import_preflight", "import_commit", "import_cancel",
+)
 
 _DEFAULT_SERVICE = None
 _SERVICE_LOCK = Lock()
@@ -84,10 +88,23 @@ def _management(request, session, service=None):
     require(len(raw) < 65536, "请求过大")
     data = json.loads(raw)
     require(isinstance(data, dict), "无效请求")
-    return _dispatch(op, data, service=service)
+    chunk = None
+    if op == "import_chunk":
+        files = getattr(request, "files", None)
+        fobj = files.get("chunk") if files and hasattr(files, "get") else None
+        if fobj is not None:
+            stream = getattr(fobj, "stream", None) or fobj
+            if hasattr(stream, "seek"):
+                stream.seek(0)
+            chunk = stream.read(MAX_CHUNK_BYTES + 1)
+            require(
+                isinstance(chunk, (bytes, bytearray)) and 1 <= len(chunk) <= MAX_CHUNK_BYTES,
+                "上传分片大小无效（单片最大 4 MB）",
+            )
+    return _dispatch(op, data, service=service, chunk=chunk)
 
 
-def _dispatch(op, data, service=None):
+def _dispatch(op, data, service=None, chunk=None):
     svc = service if service is not None else _get_service()
     now = int(time.time())
 
@@ -104,7 +121,19 @@ def _dispatch(op, data, service=None):
         return svc.activate_sites(data)
     if op == "remove_stale":
         return svc.remove_stale(data)
-    if op == "recheck_site":
+    if op == "import_init":
+        return svc.import_init(data)
+    if op == "import_chunk":
+        require(chunk is not None, "缺少上传分片数据")
+        return svc.import_chunk(data, chunk)
+    if op == "import_preflight":
+        return svc.import_preflight(data)
+    if op == "import_cancel":
+        return svc.import_cancel(data)
+    if op == "import_commit":
+        svc.import_commit(data)
+        disc = svc.discover()
+    elif op == "recheck_site":
         svc.recheck(data["uid"], number(data["site"], 2, 2**32 - 1))
         disc = svc.discover()
     elif op == "discover":
