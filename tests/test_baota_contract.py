@@ -109,14 +109,30 @@ class BaotaContractTests(unittest.TestCase):
         self.assertEqual(baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (404, {}, b"Not Found")), (True, "ready"))
         self.assertEqual(baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (200, {}, b'{"phase":"ready"}')), (True, "ready"))
         self.assertEqual(baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (200, {}, b'{"phase":"running"}')), (True, "running"))
+        self.assertEqual(
+            baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (301, {"Location": "https://www.example.com/__startup"}, b"")),
+            (True, "ready"),
+        )
+        self.assertEqual(
+            baota_acl.probe_startup(
+                8001,
+                fetch=lambda p, h, u, t: (
+                    200,
+                    {"Access-Control-Expose-Headers": "Content-Disposition,Update-Token"},
+                    b"<!DOCTYPE html><html>404</html>",
+                ),
+            ),
+            (True, "ready"),
+        )
         self.assertEqual(baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (200, {}, b'{"phase":"failed"}')), (False, "failed"))
         self.assertEqual(baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (502, {}, b"bad gateway")), (False, None))
-        for status, body in (
-            (403, b""), (500, b'{"phase":"ready"}'), (503, b""), (504, b""),
-            (200, b""), (200, b"not json"), (200, b"{}"), (200, b'{"phase":"unknown"}'),
+        for status, hdrs, body in (
+            (403, {}, b""), (301, {}, b""), (500, {"Access-Control-Expose-Headers": "Update-Token"}, b""),
+            (500, {}, b'{"phase":"ready"}'), (503, {}, b""), (504, {}, b""),
+            (200, {}, b""), (200, {}, b"not json"), (200, {}, b"{}"), (200, {}, b'{"phase":"unknown"}'),
         ):
-            with self.subTest(status=status, body=body):
-                self.assertFalse(baota_acl.probe_startup(8001, fetch=lambda *args: (status, {}, body))[0])
+            with self.subTest(status=status, hdrs=hdrs, body=body):
+                self.assertFalse(baota_acl.probe_startup(8001, fetch=lambda *args: (status, hdrs, body))[0])
 
     def test_python37_to_python313_ast_compatibility(self):
         py_files = sorted((REPO_ROOT / "anqidock").rglob("*.py")) + sorted((REPO_ROOT / "simulator").rglob("*.py"))

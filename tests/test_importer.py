@@ -302,21 +302,29 @@ class ImporterTests(unittest.TestCase):
 
         with patch.object(svc, "_rollback_import_sql", return_value=False) as rollback:
             with patch.object(baota_acl.shutil, "disk_usage") as usage:
-                usage.return_value.free = 0
-                with self.assertRaisesRegex(Denied, "空间不足"):
-                    commit()
+                for free_bytes in (0, 1024):
+                    usage.return_value.free = free_bytes
+                    with self.assertRaisesRegex(Denied, "空间不足"):
+                        commit()
+                    self.assertEqual(list(svc.uploads.base.iterdir()), [])
             with patch.object(importer, "extract_archive_to_staging", side_effect=OSError()):
-                with self.assertRaisesRegex(Denied, "已回退"):
+                with self.assertRaisesRegex(Denied, "未写入分站数据"):
                     commit()
+            self.assertEqual(svc.store.recent_audit()[0]["phase"], "failed")
+            self.assertEqual(svc.store.recent_audit()[0]["detail"], "导入未完成，未写入分站数据")
+            self.assertEqual(list(svc.uploads.base.iterdir()), [])
             with patch.object(svc.runtime, "import_subsite_sql", side_effect=Denied("缺少客户端")):
-                with self.assertRaisesRegex(Denied, "缺少客户端"):
+                with self.assertRaisesRegex(Denied, r"^缺少客户端$"):
                     commit()
+            self.assertEqual(svc.store.recent_audit()[0]["phase"], "failed")
+            self.assertEqual(list(svc.uploads.base.iterdir()), [])
             rollback.assert_not_called()
             h.fault = "fail_sql_import"
             with self.assertRaisesRegex(Denied, "回退未确认"):
                 commit()
             rollback.assert_called_once()
             self.assertEqual(svc.store.recent_audit()[0]["phase"], "rollback_failed")
+            self.assertEqual(list(svc.uploads.base.iterdir()), [])
 
     def test_upload_session_ttl_gc(self):
         _, svc, uid, sid, clock_val = self._new_waiting("gc.cn", "gc")

@@ -592,6 +592,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
         ):
             site["proxy_id"] = None
             site["stale"] = True
+            site["db_readable"] = sub_db_info.get("state") == "ok"
             dir_ok = dir_info.get("state") == "ok" and dir_info.get("exists") and not dir_info.get("invalid")
             site["checks"] = ["bad", "bad", "bad", "ok" if dir_ok else "bad"]
             return finish("incomplete", "宝塔中已无对应网站与数据库登记，可移除此条待办记录。", 1, "bad")

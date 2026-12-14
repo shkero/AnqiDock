@@ -265,7 +265,7 @@
     let proxyTip = "反代：正常", dbTip, dirTip;
     if (s.stale) {
       proxyTip = "反代：宝塔已无站点登记";
-      dbTip = "数据库：宝塔已无数据库登记（主库残留登记）";
+      dbTip = s.db_readable ? "数据库：宝塔已无数据库登记（底层库仍可读取）" : "数据库：宝塔已无数据库登记（主库残留登记）";
       dirTip = dir === "ok" ? "目录：磁盘目录仍在（移除记录不删文件）" : "目录：站点目录已删除";
     } else {
       if (proxy === "unknown") proxyTip = "反代：" + (s.issues?.some(x => x.includes("透传")) ? "透传 Host 待核验" : "状态待核实");
@@ -306,10 +306,19 @@
     const recheckBtn = btn("recheckSite",icon("refresh")+"重检","recheck-link",`id="ad-check-${s.id}" data-id="${s.id}" aria-label="重新检查 ${esc(siteTitle(s)||s.db)}"`);
     const row = (k, v, cls="") => `<dt>${k}</dt><dd${cls?` class="${cls}"`:""}>${v}</dd>`;
     const notes = [...new Set(s.issues || [])];
+    const staleUrl = s.actual_url || (s.scheme && s.domain ? s.scheme + "://" + s.domain : "");
+    const dbUrlText = s.stale
+      ? (s.db_readable && staleUrl ? staleUrl + "（库仍可读）" : "宝塔已无数据库登记")
+      : (s.actual_url || (s.scheme && s.domain ? s.scheme + "://" + s.domain : "未读取"));
+    const dbUrlCls = (!s.stale || (s.db_readable && staleUrl)) ? "mono" : "";
+    const tplText = s.stale
+      ? (dir === "ok" ? (s.db_readable && s.template ? s.template + "（目录仍在）" : "磁盘目录仍在") : "目录已删除")
+      : (s.template || "未读取");
+    const tplCls = (!s.stale || (dir === "ok" && s.db_readable && s.template)) ? "mono" : "";
     return `<div class="inset" data-detail="${s.id}">
-      <section>${heading("反代入口",proxy,"已启用")}<dl>${row("绑定域名",esc(s.stale?"已在宝塔删除":(s.hosts?.join("、")||"未确认")))}${row("回源 Host",esc(s.stale?"—":(s.proxy_host||"未确认")),"mono")}${row("转发目标",upstream,s.stale?"":"mono")}</dl></section>
-      <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(s.stale?"宝塔已无数据库登记":(s.actual_url||(s.scheme&&s.domain?s.scheme+"://"+s.domain:"未读取"))),s.stale?"":"mono")}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
-      <section>${heading("站点目录",dir)}<dl>${row("目录路径",copyPath(s.root,"站点目录"),"mono")}${row("当前模板",esc(s.stale?(dir==="ok"?"磁盘目录仍在":"目录已删除"):(s.template||"未读取")),s.stale?"":"mono")}${row("面板备注",esc(s.remark||"—"))}</dl></section>
+      <section>${heading("反代入口",proxy,"已启用")}<dl>${row("绑定域名",esc(s.stale?"宝塔已无站点登记":(s.hosts?.join("、")||"未确认")))}${row("回源 Host",esc(s.stale?"—":(s.proxy_host||"未确认")),"mono")}${row("转发目标",upstream,s.stale?"":"mono")}</dl></section>
+      <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(dbUrlText),dbUrlCls)}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
+      <section>${heading("站点目录",dir)}<dl>${row("目录路径",copyPath(s.root,"站点目录"),"mono")}${row("当前模板",esc(tplText),tplCls)}${row("面板备注",esc(s.remark||"—"))}</dl></section>
       <section>${heading("主库登记",reg,"已接入",`<span class="head-tools">${removeBtn}${recheckBtn}</span>`)}<dl>${row("实例登记",reg==="ok"?"已写入主库":s.stale?'<span class="bad">主库残留未清理</span>':reg==="bad"?'<span class="bad">主库登记异常</span>':"登记待核实")}${row("站点编号","#"+esc(s.id),"mono")}</dl></section>
       ${notes.length?`<p class="diagnostics">${notes.map(esc).join(" · ")}</p>`:""}</div>`;
   }
@@ -362,7 +371,7 @@
     const i = instance(), count = i.sites.filter(s => s.id !== 1 && !s.todo && s.proxy_id).length;
     const phases = {pending:"待导入", imported:"已导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", rollback_failed:"回退待核对", cleaned:"已清理", failed:"未完成"};
     const entries = (state.audit || []).map(r => `<li><time>${t(r.ts)}</time><div><div class="audit-head"><b>${esc(stepText[r.step])}</b><code class="mono">${esc(r.domain||"#"+r.site)}</code></div>
-      <p>${esc(fmtAuditDetail(r.detail))}</p></div><span class="tag ${r.phase==="pending"?"todo":(r.phase==="failed"||r.phase==="rollback_failed")?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
+      <p>${esc(fmtAuditDetail(r.detail))}</p></div><span class="tag ${r.phase==="pending"?"todo":r.phase==="rolled_back"?"warn":(r.phase==="failed"||r.phase==="rollback_failed")?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
     const primary = i.sites.find(s => s.id === 1);
     const hostMode = i.host_only || !i.default_domain;
     root.insertAdjacentHTML("beforeend", `<div class="scrim" data-a="dismiss"></div>
@@ -862,11 +871,13 @@
       }
       toast("已导入站点包并对齐域名，可核验启用");
     } catch (err) {
+      const failedUpId = cur.report?.upload_id || cur.uploadId;
       cur.phase = "pick";
       cur.uploadId = "";
       cur.report = null;
       cur.error = err instanceof Error ? err.message : "导入结果未确认，请重新检查分站状态";
       drawImportBay();
+      if (failedUpId) rpc("import_cancel", {uid:cur.uid, site:cur.siteId, upload_id:failedUpId}).catch(() => {});
     }
   }
 

@@ -75,6 +75,9 @@ class StatefulIntegrationTests(unittest.TestCase):
             pending = svc.store.find_pending(uid, second[0]["id"])
             self.assertTrue(pending["db_created"])
             self.assertEqual(pending["proxy_id"], h.data["sites"][-1]["id"])
+            self.assertFalse((h.wwwroot / rows[0]["dir"] / "index.html").exists())
+            sess = svc.import_init({"uid": uid, "site": second[0]["id"], "files": [{"slot": "archive", "name": "a.zip", "size": 10}]})
+            svc.import_cancel({"uid": uid, "site": second[0]["id"], "upload_id": sess["upload_id"]})
             self.assertEqual(len([d for d in h.data["databases"] if d["name"] == rows[0]["db"]]), 1)
 
         # DB ID drift cannot silently override an existing pending record.

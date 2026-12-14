@@ -224,23 +224,43 @@ def _rows_as_dicts(cursor, fetched, fallback_cols):
     return out
 
 
+def _required_import_free_bytes(extracted_bytes, sql_bytes):
+    ext = max(0, int(extracted_bytes or 0))
+    sql = max(0, int(sql_bytes or 0))
+    payload = ext + sql
+    headroom = min(max(payload, 8 * 1024 * 1024), 64 * 1024 * 1024)
+    return ext + sql * 2 + headroom
+
+
 def probe_startup(port, fetch=None, timeout=1.5):
-    """Check whether local AnQiCMS HTTP port is listening and ready (v3.6.6 404 or v3.8.6+ JSON)."""
+    """Check whether local AnQiCMS HTTP port is listening and ready (v3.6.6 404/redirect/HTML or v3.8.6+ JSON)."""
+    raw_headers = ()
     try:
         if fetch is not None:
-            status, _, body = fetch(int(port), "127.0.0.1", "/__startup", False)
+            status, raw_headers, body = fetch(int(port), "127.0.0.1", "/__startup", False)
         else:
             conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout)
             try:
                 conn.request("GET", "/__startup", headers={"Host": "127.0.0.1", "Connection": "close"})
                 resp = conn.getresponse()
                 status = int(resp.status)
+                raw_headers = resp.getheaders()
                 body = resp.read(65536)
             finally:
                 conn.close()
     except (OSError, ValueError, http.client.HTTPException):
         return False, None
 
+    if status >= 500:
+        return False, None
+    hdrs = {
+        str(k).lower(): str(v)
+        for k, v in (raw_headers.items() if isinstance(raw_headers, dict) else (raw_headers or ()))
+    }
+    is_anqi_cors = (
+        "update-token" in hdrs.get("access-control-expose-headers", "").lower()
+        or "sub-site-id" in hdrs.get("access-control-allow-headers", "").lower()
+    )
     if status == 404:  # Older AnQiCMS releases have no startup endpoint.
         return True, "ready"
     if status == 200 and body:
@@ -250,7 +270,10 @@ def probe_startup(port, fetch=None, timeout=1.5):
                 phase = payload["phase"].strip().lower()
                 return phase in ("ready", "running"), phase
         except ValueError:
-            pass
+            if is_anqi_cors:
+                return True, "ready"
+    if status in (301, 302, 307, 308) and (bool(hdrs.get("location", "").strip()) or is_anqi_cors):
+        return True, "ready"
     return False, None
 
 
@@ -1411,6 +1434,8 @@ class PanelService(object):
             "反代规则与期望配置不一致",
         )
         require(pending.get("proxy_id") in (None, proxy["id"]), "反代编号已变化")
+        if not pending.get("proxy_id"):
+            self._check_blank_dir(phys_root, clean_new_stubs=True)
         pending["proxy_id"] = proxy["id"]
         self.store.upsert_pending(pending)
 
@@ -1753,84 +1778,94 @@ class PanelService(object):
         upload_id = data.get("upload_id")
 
         with self.store.lock(uid + ":site:" + str(sid)):
-            _, pending, sub_mysql, phys_root, target_url = self._assert_empty_waiting_slot(uid, sid)
-            with self.uploads._guard:
-                sess_dir, sess_meta = self.uploads.load_session(uid, sid, upload_id)
-                arc_path, prepared_sql, arc_report, _ = self._prepare_session_artifacts(sess_dir, sess_meta, pending)
-            require(shutil.disk_usage(phys_root).free >= arc_report["extracted_bytes"], "网站目录可用空间不足，无法解压成品包")
-
-            www_uid_gid = None
-            if os.name == "posix" and pwd is not None and grp is not None:
-                try:
-                    www_uid_gid = (pwd.getpwnam("www").pw_uid, grp.getgrnam("www").gr_gid)
-                except KeyError:
-                    www_uid_gid = None
-
-            stage_dir = Path(phys_root) / (".anqidock_import_" + upload_id[:12])
             try:
-                stage_dir.mkdir(mode=0o700)
-            except FileExistsError:
-                raise Denied("暂存目录已存在，请核对后重试") from None
-            promoted = []
-            sql_imported = False
-            try:
-                importer.extract_archive_to_staging(
-                    arc_path,
-                    arc_report["strip_parts"],
-                    stage_dir,
-                    orig_name=sess_meta["slots"]["archive"]["name"],
-                    chown_uid_gid=www_uid_gid,
+                _, pending, sub_mysql, phys_root, target_url = self._assert_empty_waiting_slot(uid, sid)
+                with self.uploads._guard:
+                    sess_dir, sess_meta = self.uploads.load_session(uid, sid, upload_id)
+                    arc_path, prepared_sql, arc_report, _ = self._prepare_session_artifacts(sess_dir, sess_meta, pending)
+                sql_bytes = os.path.getsize(str(prepared_sql)) if prepared_sql.is_file() else 0
+                require(
+                    shutil.disk_usage(phys_root).free >= _required_import_free_bytes(arc_report["extracted_bytes"], sql_bytes),
+                    "网站目录可用空间不足，无法解压成品包与导入数据库",
                 )
-                self.runtime.import_subsite_sql(sub_mysql, prepared_sql, sess_dir)
-                sql_imported = True
-                tpl, _ = self._rehome_subsite_settings(sub_mysql, target_url, arc_report["templates"])
 
-                with os.scandir(str(stage_dir)) as stage_entries:
-                    stage_list = list(stage_entries)
-                for entry in stage_list:
-                    if entry.name in _BENIGN_NEW_ENTRIES:
-                        continue
-                    dst = os.path.join(phys_root, entry.name)
-                    if os.path.lexists(dst):
-                        raise Denied("目标站点目录存在意外冲突条目：" + entry.name)
-                    os.replace(entry.path, dst)
-                    promoted.append(dst)
-                os.rmdir(str(stage_dir))
-            except Exception as exc:
-                restored = True
-                for path in [stage_dir] + promoted:
+                www_uid_gid = None
+                if os.name == "posix" and pwd is not None and grp is not None:
                     try:
-                        importer._rmtree_safe(path)
-                        if os.path.lexists(path):
+                        www_uid_gid = (pwd.getpwnam("www").pw_uid, grp.getgrnam("www").gr_gid)
+                    except KeyError:
+                        www_uid_gid = None
+
+                stage_dir = Path(phys_root) / (".anqidock_import_" + upload_id[:12])
+                try:
+                    stage_dir.mkdir(mode=0o700)
+                except FileExistsError:
+                    raise Denied("暂存目录已存在，请核对后重试") from None
+                promoted = []
+                sql_imported = False
+                try:
+                    importer.extract_archive_to_staging(
+                        arc_path,
+                        arc_report["strip_parts"],
+                        stage_dir,
+                        orig_name=sess_meta["slots"]["archive"]["name"],
+                        chown_uid_gid=www_uid_gid,
+                    )
+                    self.runtime.import_subsite_sql(sub_mysql, prepared_sql, sess_dir)
+                    sql_imported = True
+                    tpl, _ = self._rehome_subsite_settings(sub_mysql, target_url, arc_report["templates"])
+
+                    with os.scandir(str(stage_dir)) as stage_entries:
+                        stage_list = list(stage_entries)
+                    for entry in stage_list:
+                        if entry.name in _BENIGN_NEW_ENTRIES:
+                            continue
+                        dst = os.path.join(phys_root, entry.name)
+                        if os.path.lexists(dst):
+                            raise Denied("目标站点目录存在意外冲突条目：" + entry.name)
+                        os.replace(entry.path, dst)
+                        promoted.append(dst)
+                    os.rmdir(str(stage_dir))
+                except Exception as exc:
+                    sql_touched = bool(sql_imported or isinstance(exc, SqlImportInterrupted))
+                    live_mutated = bool(promoted or sql_touched)
+                    restored = True
+                    for path in [stage_dir] + promoted:
+                        try:
+                            importer._rmtree_safe(path)
+                            if os.path.lexists(path):
+                                restored = False
+                        except OSError:
                             restored = False
-                    except OSError:
+                    if sql_touched and not self._rollback_import_sql(sub_mysql):
                         restored = False
-                if (sql_imported or isinstance(exc, SqlImportInterrupted)) and not self._rollback_import_sql(sub_mysql):
-                    restored = False
+                    reason = str(exc) if isinstance(exc, Denied) else "导入未完成"
+                    if not restored:
+                        self.store.audit("import", uid, sid, "rollback_failed", domain=pending["domain"])
+                        raise Denied(reason + "。回退未确认完成，请核对分站数据库和网站目录") from None
+                    if not live_mutated:
+                        self.store.audit("import", uid, sid, "failed", domain=pending["domain"], detail="导入未完成，未写入分站数据")
+                        if isinstance(exc, Denied):
+                            raise
+                        raise Denied("解压成品包未完成，未写入分站数据，可重新导入") from None
+                    self.store.audit("import", uid, sid, "rolled_back", domain=pending["domain"])
+                    raise Denied(reason + "。已回退，可重新导入") from None
+
+                latest = self.store.find_pending(uid, sid)
+                if latest and latest.get("failed"):
+                    latest["failed"] = False
+                    self.store.upsert_pending(latest)
+                self.store.audit(
+                    "import", uid, sid, "imported",
+                    domain=pending["domain"],
+                    detail="已导入成品包与数据库 · 模板 " + tpl,
+                )
+                return {"id": sid, "domain": pending["domain"], "template": tpl, "target_url": target_url}
+            finally:
                 try:
                     self.uploads.remove_session(uid, sid, upload_id)
                 except Exception:
                     pass
-                self.store.audit("import", uid, sid, "rolled_back" if restored else "rollback_failed", domain=pending["domain"])
-                reason = str(exc) if isinstance(exc, Denied) else "导入未完成"
-                if not restored:
-                    raise Denied(reason + "。回退未确认完成，请核对分站数据库和网站目录") from None
-                raise Denied(reason + "。已回退，可重新导入") from None
-
-            try:
-                self.uploads.remove_session(uid, sid, upload_id)
-            except Exception:
-                pass
-            latest = self.store.find_pending(uid, sid)
-            if latest and latest.get("failed"):
-                latest["failed"] = False
-                self.store.upsert_pending(latest)
-            self.store.audit(
-                "import", uid, sid, "imported",
-                domain=pending["domain"],
-                detail="已导入成品包与数据库 · 模板 " + tpl,
-            )
-            return {"id": sid, "domain": pending["domain"], "template": tpl, "target_url": target_url}
 
     def _insert_active_website(self, meta, pending, password):
         """Deferred registration: write complete `status=1` row to `websites` only at activation time."""

@@ -186,17 +186,18 @@ class StateStore(object):
         if not re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", domain):
             domain = ""
         raw_detail = str(row.get("detail") or "").strip()
+        is_safe_detail = (
+            bool(raw_detail)
+            and len(raw_detail) <= 80
+            and not any(tok in raw_detail.lower() for tok in ("=", "select", "password", "token", "<", ">"))
+        )
         if phase == "rollback_failed":
             detail = "回退未确认完成，请核对分站数据库和目录" if step == "import" else "回退未确认完成，请核对主库登记、反代和实例状态"
         elif step == "import" and phase == "rolled_back":
             detail = "导入未完成，已回退，可重新导入"
         elif phase == "failed":
-            detail = "操作未完成，请重新检查"
-        elif (
-            raw_detail
-            and len(raw_detail) <= 80
-            and not any(tok in raw_detail.lower() for tok in ("=", "select", "password", "token", "<", ">"))
-        ):
+            detail = raw_detail if is_safe_detail else ("导入未完成，未写入分站数据" if step == "import" else "操作未完成，请重新检查")
+        elif is_safe_detail:
             detail = raw_detail
         else:
             detail = default_detail

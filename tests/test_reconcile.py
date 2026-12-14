@@ -308,6 +308,7 @@ class ReconcileCoreTests(unittest.TestCase):
         }
         p_stale = reconcile.reconcile_pending_site(pending, 8001, clean_snap, missing_dir, {"state": "unknown"})
         self.assertTrue(p_stale["stale"])
+        self.assertFalse(p_stale["db_readable"])
         self.assertEqual(p_stale["stage"], "incomplete")
         p_kept = reconcile.reconcile_pending_site(
             pending, 8001,
