@@ -298,6 +298,37 @@ class LabHost(object):
                     raise OSError("lost_db_ack")
                 return {"status": True}
 
+            def DeleteDatabase(self, get):
+                db_id = int(get.id)
+                db_name = str(get.name or "").strip().lower()
+                found = [
+                    d for d in lab.data["databases"]
+                    if int(d.get("id", -1)) == db_id and str(d.get("name") or "").strip().lower() == db_name
+                ]
+                if not found:
+                    return {"status": False, "msg": "数据库不存在"}
+                lab.data["databases"][:] = [d for d in lab.data["databases"] if int(d.get("id", -1)) != db_id]
+                lab.data["subsites"].pop(db_name, None)
+                lab._save()
+                return {"status": True, "msg": "DEL_SUCCESS"}
+
+        def _delete_lab_proxy(proxy_id, site_name, remove_dir=False):
+            pid = int(proxy_id)
+            row = next((s for s in lab.data["sites"] if int(s.get("id", -1)) == pid), None)
+            if row is None:
+                return {"status": False, "msg": "指定站点不存在"}
+            lab.data["sites"][:] = [s for s in lab.data["sites"] if int(s.get("id", -1)) != pid]
+            lab.data["domains"][:] = [d for d in lab.data["domains"] if int(d.get("pid", -1)) != pid]
+            meta_dir = lab.proxy_meta / str(site_name)
+            if meta_dir.exists():
+                importer._rmtree_safe(meta_dir)
+            if remove_dir:
+                target = lab.wwwroot / str(site_name)
+                if target.exists():
+                    importer._rmtree_safe(target)
+            lab._save()
+            return {"status": True, "msg": "DEL_SUCCESS"}
+
         class _ProxyBase(object):
             def create(self, get):
                 dlist = [x.strip() for x in get.domains.splitlines() if x.strip()]
@@ -308,6 +339,12 @@ class LabHost(object):
                     raise OSError("crash_after_proxy")
                 return {"status": True}
 
+        class _Proxy10(_ProxyBase):
+            def DeleteSite(self, get):
+                # Mirror Baota 10.0.2 DeleteSite returning None due to its trailing `dp` NameError.
+                _delete_lab_proxy(get.id, get.webname, remove_dir=(str(get.get("path") or "0") == "1"))
+                return None
+
         class _Proxy13(_ProxyBase):
             def set_site_stop(self, get):
                 st = str(get.get("status/d", 0))
@@ -316,6 +353,13 @@ class LabHost(object):
                         s["status"] = st
                 lab._save()
                 return {"status": True}
+
+            def delete(self, get):
+                return _delete_lab_proxy(
+                    get.id,
+                    get.site_name,
+                    remove_dir=(int(get.get("remove_path/d", 0)) == 1),
+                )
 
         class _PanelSite10(object):
             def SiteStop(self, get):
@@ -331,6 +375,9 @@ class LabHost(object):
                         s["status"] = "1"
                 lab._save()
                 return {"status": True}
+
+            def DeleteSite(self, get):
+                return _delete_lab_proxy(get.id, get.webname, remove_dir=(str(get.get("path") or "0") == "1"))
 
         class _Go(object):
             def stop_project(self, get):
@@ -485,7 +532,7 @@ class LabHost(object):
             public_mod=_Pub(),
             pymysql_mod=_MySQL(),
             database_cls=_Db,
-            proxy_cls=_ProxyBase if self.use_bt10_stop else _Proxy13,
+            proxy_cls=_Proxy10 if self.use_bt10_stop else _Proxy13,
             go_cls=_Go,
             site_cls=_PanelSite10 if self.use_bt10_stop else None,
         )

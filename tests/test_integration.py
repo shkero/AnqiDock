@@ -202,6 +202,97 @@ class StatefulIntegrationTests(unittest.TestCase):
         self.assertIsNone(svc.store.find_pending(uid, p_id))
         self.assertEqual(svc.store.recent_audit()[0]["detail"], "已清理失效待办记录")
 
+    def test_delete_pending_and_full_delete_active_subsite_across_bt10_and_bt13(self):
+        for bt10 in (False, True):
+            with self.subTest(bt10_mode=bt10):
+                h = LabHost(self.tmp_path / ("del_bt10" if bt10 else "del_bt13"), count=1, anomalies=False, use_bt10_stop=bt10)
+                svc = h.service
+                uid = svc.discover()["instances"][0]["id"]
+                restarts_before = h.restarts
+
+                # 1) Wrong-server pending teardown (with active upload session) -> zero Go restarts
+                p_rows = svc.preview_plan({"uid": uid, "items": ["wrong-server.cn"]})["rows"]
+                sid_pending = svc.apply({"uid": uid, "kind": "prepare", "rows": p_rows, "confirmed": True})[0]["id"]
+                sess = svc.import_init({
+                    "uid": uid, "site": sid_pending,
+                    "files": [{"slot": "archive", "name": "wrong.zip", "size": 6}],
+                })
+                svc.import_chunk({
+                    "uid": uid, "site": sid_pending, "upload_id": sess["upload_id"], "slot": "archive", "offset": 0,
+                }, b"PK\x03\x04xx")
+                self.assertEqual(len(list(svc.uploads.base.iterdir())), 1)
+
+                del_p = svc.delete_site({"uid": uid, "site": sid_pending, "confirmed": True})
+                self.assertEqual(del_p["kind"], "pending")
+                self.assertEqual(h.restarts, restarts_before)
+                self.assertEqual(list(svc.uploads.base.iterdir()), [])
+                self.assertIsNone(svc.store.find_pending(uid, sid_pending))
+                self.assertFalse(any(d["name"] == "wrong_server_cn" for d in h.data["databases"]))
+                self.assertNotIn("wrong_server_cn", h.data["subsites"])
+                self.assertFalse(any(s["name"] == "wrong-server.cn" for s in h.data["sites"]))
+                self.assertFalse((h.wwwroot / "wrong-server.cn").exists())
+                self.assertEqual(len(h.websites), 2)
+                self.assertEqual(svc.store.recent_audit()[0]["step"], "delete")
+                self.assertEqual(svc.store.recent_audit()[0]["phase"], "deleted")
+
+                # 2) Full 4-way deletion of active registered subsite (type-to-confirm enforced)
+                a_rows = svc.preview_plan({"uid": uid, "items": ["retire.cn"]})["rows"]
+                sid_ready = svc.apply({"uid": uid, "kind": "prepare", "rows": a_rows, "confirmed": True})[0]["id"]
+                h.seed_operator_import("retire.cn", "retire_cn", "https://www.retire.cn", "RetireSite")
+                svc.activate_sites({"uid": uid, "ids": [sid_ready], "confirmed": True})
+                self.assertEqual(h.restarts, restarts_before + 1)
+                self.assertEqual(len(h.websites), 3)
+
+                active_sub = next(s for s in svc.discover()["instances"][0]["sites"] if s.get("domain") == "www.retire.cn")
+                with self.assertRaisesRegex(Denied, "确认"):
+                    svc.delete_site({"uid": uid, "site": active_sub["id"], "confirmed": True, "confirm_text": "wrong.cn"})
+                with self.assertRaises(Denied):
+                    svc.delete_site({"uid": uid, "site": 1, "confirmed": True, "confirm_text": "Default"})
+
+                del_a = svc.delete_site({
+                    "uid": uid, "site": active_sub["id"], "confirmed": True, "confirm_text": "www.retire.cn",
+                })
+                self.assertEqual(del_a, {"id": active_sub["id"], "kind": "website", "domain": "www.retire.cn"})
+                self.assertEqual(h.restarts, restarts_before + 2)
+                self.assertEqual(len(h.websites), 2)
+                self.assertFalse(any(w["id"] == active_sub["id"] for w in h.websites))
+                self.assertFalse(any(s["name"] == "retire.cn" for s in h.data["sites"]))
+                self.assertFalse(any(d["name"] == "retire_cn" for d in h.data["databases"]))
+                self.assertNotIn("retire_cn", h.data["subsites"])
+                self.assertFalse((h.wwwroot / "retire.cn").exists())
+                neighbor = next(s for s in svc.discover()["instances"][0]["sites"] if s.get("domain") == "www.shanyu.cn")
+                self.assertEqual(neighbor["checks"], ["ok", "ok", "ok", "ok"])
+                self.assertEqual(svc.store.recent_audit()[0]["phase"], "deleted")
+
+                # 3) Hard safety guards (shared account & out-of-wwwroot / nested path)
+                if not bt10:
+                    h.data["databases"].append({
+                        "id": 999999, "name": "other_shared", "username": "shanyu_cn",
+                        "password": "pw", "accept": "127.0.0.1", "ps": "shared", "type": "MySQL",
+                    })
+                    with self.assertRaisesRegex(Denied, "共用"):
+                        svc.delete_site({"uid": uid, "site": neighbor["id"], "confirmed": True, "confirm_text": "www.shanyu.cn"})
+                    self.assertTrue((h.wwwroot / "shanyu.cn").exists())
+                    h.data["databases"][:] = [d for d in h.data["databases"] if d["id"] != 999999]
+
+                    ext_dir = self.tmp_path / "outside_shanyu"
+                    ext_dir.mkdir(parents=True, exist_ok=True)
+                    (ext_dir / "keep.txt").write_text("safe", "utf-8")
+                    h.data["instances"]["anqi_main"]["websites"][1]["root_path"] = str(ext_dir)
+                    svc_wide = svc
+                    svc_wide.allowed_roots = (str(self.tmp_path), str(h.wwwroot))
+                    with self.assertRaisesRegex(Denied, "一级子目录"):
+                        svc_wide.delete_site({"uid": uid, "site": neighbor["id"], "confirmed": True, "confirm_text": "www.shanyu.cn"})
+                    self.assertTrue((ext_dir / "keep.txt").is_file())
+
+                    nested_dir = h.wwwroot / "group" / "shanyu.cn"
+                    nested_dir.mkdir(parents=True, exist_ok=True)
+                    (nested_dir / "keep.txt").write_text("safe", "utf-8")
+                    h.data["instances"]["anqi_main"]["websites"][1]["root_path"] = str(nested_dir)
+                    with self.assertRaisesRegex(Denied, "一级子目录"):
+                        svc_wide.delete_site({"uid": uid, "site": neighbor["id"], "confirmed": True, "confirm_text": "www.shanyu.cn"})
+                    self.assertTrue((nested_dir / "keep.txt").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

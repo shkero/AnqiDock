@@ -1129,6 +1129,28 @@ class UploadManager(object):
             _rmtree_safe(sess_dir)
         return {"cancelled": True, "upload_id": upload_id}
 
+    def purge_site_sessions(self, uid, site_id):
+        removed = 0
+        with self._guard:
+            if not self.base.is_dir():
+                return 0
+            with os.scandir(str(self.base)) as it:
+                entries = list(it)
+            for entry in entries:
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+                meta_p = Path(entry.path) / "meta.json"
+                try:
+                    if not meta_p.is_file() or meta_p.is_symlink():
+                        continue
+                    meta = json.loads(meta_p.read_text("utf-8"))
+                    if meta.get("uid") == uid and int(meta.get("site_id", 0)) == int(site_id):
+                        _rmtree_safe(entry.path)
+                        removed += 1
+                except (OSError, ValueError, TypeError):
+                    pass
+        return removed
+
     def create_session(self, uid, site_id, files_spec):
         self.sweep_expired()
         require(isinstance(uid, str) and bool(uid.strip()), "实例标识无效")

@@ -31,7 +31,7 @@ PRIVATE = Path("/www/server/panel/data/anqidock")
 READONLY_NOTICE = "当前环境仅支持只读查看和建站预览。"
 _READONLY_OPS = ("state", "discover", "plan")
 _WRITABLE_OPS = (
-    "state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale",
+    "state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale", "delete_site",
     "import_init", "import_chunk", "import_preflight", "import_commit", "import_cancel",
 )
 
@@ -121,6 +121,8 @@ def _dispatch(op, data, service=None, chunk=None):
         return svc.activate_sites(data)
     if op == "remove_stale":
         return svc.remove_stale(data)
+    if op == "delete_site":
+        return svc.delete_site(data)
     if op == "import_init":
         return svc.import_init(data)
     if op == "import_chunk":

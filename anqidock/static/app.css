@@ -482,6 +482,19 @@
   border-color: var(--state-danger-strong);
 }
 
+#anqidock .btn.danger-ghost {
+  color: var(--ink-muted);
+  background: transparent;
+  border-color: var(--border-default);
+}
+
+#anqidock .btn.danger-ghost:hover:not(:disabled),
+#anqidock .btn.danger-ghost:focus-visible:not(:disabled) {
+  color: var(--state-danger);
+  border-color: var(--state-danger-border);
+  background: var(--state-danger-surface);
+}
+
 #anqidock .text.danger {
   color: var(--state-danger);
   background: var(--state-danger-surface);
@@ -2035,6 +2048,11 @@
   background: var(--state-danger-surface);
 }
 
+#anqidock .inset .recheck-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 #anqidock .inset dl {
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr);
@@ -2348,6 +2366,27 @@
 #anqidock .field :is(input:not([type="checkbox"]), select) {
   flex: 1;
   width: 140px;
+}
+
+#anqidock .confirm-gate {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+#anqidock .confirm-gate code {
+  background: var(--state-danger-surface);
+  border: 1px solid var(--state-danger-border);
+  color: var(--state-danger);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-weight: 600;
+}
+
+#anqidock .confirm-gate input:focus-visible {
+  border-color: var(--state-danger-strong);
+  outline-color: var(--state-danger);
 }
 
 #anqidock .manifest {

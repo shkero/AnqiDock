@@ -52,6 +52,10 @@ class BaotaContractTests(unittest.TestCase):
                 remarks.append(get.ps)
                 return {"status": True, "sid": get.get("sid/d", -1)}
 
+            def DeleteDatabase(self, get):
+                calls_13.append(("del_db", get.id, get.name))
+                return {"status": True}
+
         class _Proxy13(object):
             def create(self, get):
                 remarks.append(get.remark)
@@ -61,9 +65,17 @@ class BaotaContractTests(unittest.TestCase):
                 calls_13.append((get.site_name, get.get("status/d", -1)))
                 return {"status": True}
 
+            def delete(self, get):
+                calls_13.append(("del_proxy", get.id, get.site_name, get.get("remove_path", -1), get.get("reload", -1)))
+                return {"status": True}
+
         class _Proxy10(object):
             def create(self, get):
                 return {"status": True}
+
+            def DeleteSite(self, get):
+                calls_10.append(("del_proxy_10", get.id, get.webname, get.get("path", None)))
+                return None
 
         class _PanelSite10(object):
             def SiteStop(self, get):
@@ -92,7 +104,17 @@ class BaotaContractTests(unittest.TestCase):
         self.assertEqual(remarks, ["abc.com", "abc.com"])
         rt13.set_proxy_status(15, "alpha.example.cn", False)
         rt13.set_proxy_status(15, "alpha.example.cn", True)
-        self.assertEqual(calls_13, [("alpha.example.cn", 0), ("alpha.example.cn", 1)])
+        rt13.delete_proxy(15, "alpha.example.cn")
+        rt13.delete_database(202, "abc_com")
+        self.assertEqual(
+            calls_13,
+            [
+                ("alpha.example.cn", 0),
+                ("alpha.example.cn", 1),
+                ("del_proxy", 15, "alpha.example.cn", 0, 1),
+                ("del_db", 202, "abc_com"),
+            ],
+        )
 
         rt10 = baota_acl.BaotaRuntime(
             public_mod=_Pub(), pymysql_mod=object(), database_cls=_Db,
@@ -101,7 +123,11 @@ class BaotaContractTests(unittest.TestCase):
         self.assertTrue(rt10.available)
         rt10.set_proxy_status(15, "alpha.example.cn", False)
         rt10.set_proxy_status(15, "alpha.example.cn", True)
-        self.assertEqual(calls_10, [("stop", "15", "alpha.example.cn"), ("start", "15", "alpha.example.cn")])
+        rt10.delete_proxy(15, "alpha.example.cn")
+        self.assertEqual(
+            calls_10,
+            [("stop", "15", "alpha.example.cn"), ("start", "15", "alpha.example.cn"), ("del_proxy_10", 15, "alpha.example.cn", None)],
+        )
         rt10.restart_go("anqicms_go")
         self.assertEqual(go_calls, [("stop", "anqicms_go"), ("start", "anqicms_go")])
 

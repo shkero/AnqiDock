@@ -74,7 +74,7 @@ class PanelControllerTests(unittest.TestCase):
         self.request.headers["Origin"] = "https://panel.example.org"
 
         for blocked_op in (
-            "apply", "activate", "recheck_site", "remove_stale",
+            "apply", "activate", "recheck_site", "remove_stale", "delete_site",
             "import_init", "import_chunk", "import_preflight", "import_commit", "import_cancel",
             "review_activation", "poll", "unknown_op",
         ):
@@ -197,7 +197,7 @@ assert sys.path == before
         self.assertEqual(
             rpc_ops,
             {
-                "bootstrap", "state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale",
+                "bootstrap", "state", "discover", "plan", "apply", "recheck_site", "activate", "remove_stale", "delete_site",
                 "import_init", "import_chunk", "import_preflight", "import_commit", "import_cancel",
             },
         )

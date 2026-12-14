@@ -28,6 +28,7 @@ _AUDIT_PHASES = {
     "repair": ("repaired", "已恢复宝塔原生反代"),
     "rollback": ("rolled_back", "验站未通过，已回退主库登记"),
     "cleanup": ("cleaned", "已从主库移除残留登记"),
+    "delete": ("deleted", "已删除分站及关联反代、数据库与目录"),
 }
 
 
@@ -180,7 +181,8 @@ class StateStore(object):
         ok_phase, default_detail = _AUDIT_PHASES[step]
         phase = row.get("phase")
         rollback_event = step in ("import", "rollback") and phase in ("rolled_back", "rollback_failed")
-        if phase not in (ok_phase, "failed") and not rollback_event:
+        partial_delete = step == "delete" and phase == "delete_partial"
+        if phase not in (ok_phase, "failed") and not rollback_event and not partial_delete:
             return None
         domain = str(row.get("domain") or "")
         if not re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", domain):
@@ -193,6 +195,8 @@ class StateStore(object):
         )
         if phase == "rollback_failed":
             detail = "回退未确认完成，请核对分站数据库和目录" if step == "import" else "回退未确认完成，请核对主库登记、反代和实例状态"
+        elif phase == "delete_partial":
+            detail = "主库登记已移除，部分关联资源待人工核对"
         elif step == "import" and phase == "rolled_back":
             detail = "导入未完成，已回退，可重新导入"
         elif phase == "failed":

@@ -628,6 +628,72 @@ class BaotaRuntime(object):
             raise Denied("切换宝塔反代启停状态失败") from None
         bt_ok(res, "切换宝塔反代状态")
 
+    def delete_proxy(self, proxy_id, site_name):
+        """Delete Baota reverse-proxy project & NGINX vhost without delegating directory rm -rf."""
+        self._ensure_loaded()
+        require(self._writable and self._proxy_cls is not None, "宝塔反代模块不可用")
+        proxy_obj = self._proxy_cls()
+        try:
+            if hasattr(proxy_obj, "delete"):
+                res = proxy_obj.delete(bt_args(self._public, {
+                    "id": int(proxy_id),
+                    "site_name": str(site_name),
+                    "remove_path": 0,
+                    "reload": 1,
+                }))
+                bt_ok(res, "删除宝塔反代")
+                return
+            if hasattr(proxy_obj, "DeleteSite"):
+                res = proxy_obj.DeleteSite(bt_args(self._public, {
+                    "id": int(proxy_id),
+                    "webname": str(site_name),
+                }))
+            else:
+                require(
+                    self._site_cls is not None and hasattr(self._site_cls, "DeleteSite"),
+                    "宝塔站点删除模块不可用",
+                )
+                res = self._site_cls().DeleteSite(bt_args(self._public, {
+                    "id": int(proxy_id),
+                    "webname": str(site_name),
+                }))
+        except Denied:
+            raise
+        except Exception:
+            raise Denied("调用宝塔删除反代站点失败") from None
+        # Baota 10.0.2 DeleteSite swallows a trailing `dp` NameError and returns None; callers re-verify via snapshot.
+        if res is not None:
+            bt_ok(res, "删除宝塔反代")
+
+    def delete_database(self, db_id, db_name):
+        """Delete a Baota MySQL database, user, and panel row (honoring panel recycle bin)."""
+        self._ensure_loaded()
+        require(self._writable and self._database_cls is not None, "宝塔数据库模块不可用")
+        payload = {"id": int(db_id), "name": str(db_name)}
+        prev_cwd = None
+        changed_cwd = False
+        if os.name == "posix" and not self._explicit and self.panel_dir and os.path.isdir(self.panel_dir):
+            try:
+                prev_cwd = os.getcwd()
+                if os.path.normpath(prev_cwd) != os.path.normpath(self.panel_dir):
+                    os.chdir(self.panel_dir)
+                    changed_cwd = True
+            except OSError:
+                changed_cwd = False
+        try:
+            res = self._database_cls().DeleteDatabase(bt_args(self._public, payload))
+        except Denied:
+            raise
+        except Exception:
+            raise Denied("调用宝塔删除数据库失败") from None
+        finally:
+            if changed_cwd and prev_cwd:
+                try:
+                    os.chdir(prev_cwd)
+                except OSError:
+                    pass
+        bt_ok(res, "删除宝塔数据库")
+
     def restart_go(self, project_name):
         """Restart Go project safely across 10.0.2 (where `restart_project` fails if stopped) and 13.2.0."""
         self._ensure_loaded()
@@ -2013,6 +2079,327 @@ class PanelService(object):
             )
             self.store.audit("cleanup", uid, sid, "cleaned", domain=label, detail="已从主库移除残留登记")
             return {"id": sid, "kind": "website"}
+
+    def _assert_deletable_site_dir(self, raw_root, meta):
+        path_str = _strip_trail(raw_root)
+        wwwroot_base = _strip_trail(self.wwwroot_dir)
+        require(
+            bool(path_str) and bool(wwwroot_base) and ".." not in Path(path_str).parts,
+            "站点目录路径无效，拒绝自动删除",
+        )
+        parent_str = _strip_trail(os.path.dirname(path_str))
+        leaf = os.path.basename(path_str)
+        require(
+            reconcile.norm_path_key(parent_str) == reconcile.norm_path_key(wwwroot_base),
+            "站点目录不在受控 /www/wwwroot 一级子目录内，拒绝自动删除",
+        )
+        require(
+            leaf not in ("", ".", "..") and "/" not in leaf and "\\" not in leaf and "\x00" not in leaf,
+            "站点目录名称无效，拒绝自动删除",
+        )
+        require(
+            reconcile.norm_path_key(path_str) != reconcile.norm_path_key(meta.get("path") or ""),
+            "禁止删除 Go 宿主程序目录",
+        )
+        if os.path.lexists(path_str):
+            st = os.lstat(path_str)
+            require(
+                not stat.S_ISLNK(st.st_mode) and stat.S_ISDIR(st.st_mode) and not os.path.ismount(path_str),
+                "站点目录为软链或挂载点，拒绝自动删除",
+            )
+            if os.name != "nt" or os.path.exists(wwwroot_base):
+                real_dir = os.path.realpath(path_str)
+                real_www = os.path.realpath(wwwroot_base)
+                require(
+                    _within_root(real_dir, real_www, allow_equal=False)
+                    and os.path.normcase(os.path.dirname(real_dir)) == os.path.normcase(real_www),
+                    "站点真实目录超出 /www/wwwroot 一级子目录，拒绝自动删除",
+                )
+                if meta.get("path") and os.path.exists(meta["path"]):
+                    require(
+                        os.path.normcase(real_dir) != os.path.normcase(os.path.realpath(meta["path"])),
+                        "禁止删除 Go 宿主程序目录",
+                    )
+        return path_str
+
+    def _remove_site_dir_safe(self, raw_root, meta):
+        path_str = self._assert_deletable_site_dir(raw_root, meta)
+        if not os.path.lexists(path_str):
+            return
+        user_ini = os.path.join(path_str, ".user.ini")
+        if os.name == "posix" and os.path.lexists(user_ini) and not os.path.islink(user_ini):
+            chattr_bin = "/usr/bin/chattr" if os.path.isfile("/usr/bin/chattr") else shutil.which("chattr")
+            if chattr_bin:
+                try:
+                    subprocess.run(
+                        [chattr_bin, "-i", user_ini],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        shell=False,
+                        timeout=5,
+                    )
+                except Exception:
+                    pass
+        importer._rmtree_safe(path_str)
+        require(not os.path.lexists(path_str), "站点目录未能完全清理")
+
+    def delete_site(self, data):
+        """Delete either a pending subsite (0ms Go impact) or an active subsite with 4-way teardown."""
+        require(self.writable, "当前环境不支持写入操作")
+        require(data.get("confirmed") is True, "请先确认删除操作")
+        uid = data.get("uid")
+        require(isinstance(uid, str) and bool(uid.strip()), "实例标识无效")
+        sid = number(data.get("site"), 2, 2**32 - 1)
+
+        with self.store.lock(uid):
+            with self.store.lock(uid + ":site:" + str(sid)):
+                meta, snap, _ = self._resolve_instance_ctx(uid)
+                require(
+                    snap["sites_state"] == "ok" and snap["domains_state"] == "ok" and snap["databases_state"] == "ok",
+                    "宝塔站点或数据库表不可读，已拒绝删除",
+                )
+                disc = self.discover()
+                inst = next((x for x in disc.get("instances") or [] if x["id"] == uid), None)
+                require(inst is not None and inst.get("db_status") == "ok", "主库状态不可核实，已拒绝删除")
+                pending = self.store.find_pending(uid, sid)
+
+                if pending is not None:
+                    p_site = next((s for s in inst["sites"] if s.get("stage") and int(s["id"]) == sid), None)
+                    require(p_site is not None, "待上线分站状态已变化，请刷新后重试")
+                    db_name = str(pending.get("db") or "").strip()
+                    require(
+                        bool(db_name) and db_name.lower() != str(meta.get("main_db") or "").strip().lower(),
+                        "禁止删除主数据库",
+                    )
+                    phys_root = self._assert_deletable_site_dir(self._physical_root(pending["dir"]), meta)
+                    phys_key = reconcile.norm_path_key(phys_root)
+                    domain = str(pending.get("domain") or "")
+                    remark = pending.get("remark") or reconcile.normalize(domain)["remark"]
+                    tags = (remark, domain, "AnqiDock:" + domain)
+
+                    for active in inst["sites"]:
+                        if not active.get("stage"):
+                            require(
+                                str(active.get("db") or "").strip().lower() != db_name.lower()
+                                and reconcile.norm_path_key(active.get("root") or "") != phys_key,
+                                "主库已登记该数据库或目录，禁止撤销删除",
+                            )
+                    for other_p in self.store.pending_for():
+                        if other_p.get("uid") == uid and int(other_p.get("id", 0)) == sid:
+                            continue
+                        other_root = self._physical_root(other_p["dir"]) if other_p.get("dir") else ""
+                        require(
+                            str(other_p.get("db") or "").strip().lower() != db_name.lower()
+                            and reconcile.norm_path_key(other_root) != phys_key,
+                            "存在共用同一数据库或目录的待办记录，禁止删除",
+                        )
+
+                    proxy_row = None
+                    if pending.get("proxy_id") is not None:
+                        cand = next((p for p in snap["proxies"] if p["id"] == pending.get("proxy_id")), None)
+                        if cand is not None:
+                            target_hosts = {reconcile.canon_host(h) for h in (pending.get("hosts") or [])}
+                            cand_hosts = {reconcile.canon_host(h) for h in (cand.get("domains") or [])}
+                            require(bool(cand_hosts & target_hosts) or cand.get("ps") in tags, "反代归属校验未通过，禁止删除")
+                            proxy_row = cand
+                    else:
+                        target_hosts = {reconcile.canon_host(h) for h in (pending.get("hosts") or [])}
+                        p_hits = [
+                            p for p in snap["proxies"]
+                            if {reconcile.canon_host(h) for h in (p.get("domains") or [])} & target_hosts
+                        ]
+                        require(len(p_hits) <= 1, "域名命中多个反代项目，禁止删除")
+                        if p_hits:
+                            require(p_hits[0].get("ps") in tags, "反代归属校验未通过，禁止删除")
+                            proxy_row = p_hits[0]
+
+                    for other in list(snap["other_sites"]) + list(snap["go_projects"]):
+                        require(
+                            reconcile.norm_path_key(other.get("path") or "") != phys_key,
+                            "站点目录被其他面板项目占用，禁止删除",
+                        )
+                    for op_site in snap["proxies"]:
+                        if proxy_row is not None and op_site["id"] == proxy_row["id"]:
+                            continue
+                        require(
+                            reconcile.norm_path_key(op_site.get("path") or "") != phys_key,
+                            "站点目录被其他反代项目占用，禁止删除",
+                        )
+                    if proxy_row is not None:
+                        for active in inst["sites"]:
+                            if not active.get("stage"):
+                                require(active.get("proxy_id") != proxy_row["id"], "该反代已被在线分站占用，禁止删除")
+
+                    db_matches = [
+                        d for d in snap["databases"]
+                        if str(d.get("name") or "").strip().lower() == db_name.lower()
+                    ]
+                    require(len(db_matches) <= 1, "数据库名称存在多条重复登记，禁止删除")
+                    db_row = None
+                    if db_matches:
+                        cand_db = db_matches[0]
+                        require(pending.get("db_id") in (None, cand_db.get("id")), "数据库编号已变化，请刷新后核对")
+                        require(
+                            bool(pending.get("db_created")) or cand_db.get("ps") in tags,
+                            "数据库归属校验未通过，禁止删除",
+                        )
+                        db_user = str(cand_db.get("username") or "").strip().lower()
+                        if db_user:
+                            user_hits = [
+                                d for d in snap["databases"]
+                                if str(d.get("username") or "").strip().lower() == db_user
+                            ]
+                            require(len(user_hits) <= 1, "数据库账号被多库共用，为防连坐禁止删除")
+                        db_row = cand_db
+
+                    self.uploads.purge_site_sessions(uid, sid)
+                    if proxy_row is not None:
+                        self.runtime.delete_proxy(proxy_row["id"], proxy_row["name"])
+                    if db_row is not None:
+                        self.runtime.delete_database(db_row["id"], db_row["name"])
+                    self._remove_site_dir_safe(phys_root, meta)
+
+                    snap_after = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
+                    if proxy_row is not None:
+                        require(
+                            not any(p["id"] == proxy_row["id"] for p in snap_after["proxies"]),
+                            "删除宝塔反代未生效，请核对面板站点状态",
+                        )
+                    require(
+                        not any(str(d.get("name") or "").strip().lower() == db_name.lower() for d in snap_after["databases"]),
+                        "删除宝塔数据库未生效，请核对面板数据库状态",
+                    )
+                    require(not os.path.lexists(phys_root), "站点目录仍存在，请核对文件权限")
+
+                    self.store.remove_pending(uid, sid)
+                    self.store.audit(
+                        "delete", uid, sid, "deleted",
+                        domain=domain,
+                        detail="已撤销待上线分站及反代、数据库与目录",
+                    )
+                    return {"id": sid, "kind": "pending", "domain": domain}
+
+                w_site = next((s for s in inst["sites"] if not s.get("stage") and int(s["id"]) == sid), None)
+                require(w_site is not None, "未找到该分站记录，可能已被移除")
+                require(not w_site.get("stale"), "该站点在宝塔已无登记，请使用“移除记录”清理主库残留")
+                require(not w_site.get("host_only") and int(w_site["id"]) > 1, "默认主站受保护，禁止删除")
+                require("unknown" not in (w_site.get("checks") or []), "站点存在未核实状态，出于安全策略禁止自动全量删除")
+                require(not w_site.get("shared_db_user"), "该分站与其他站点共用数据库账号，为防连坐禁止自动删库")
+                require(not w_site.get("protected"), "该分站命中共享资源或路径保护策略，禁止自动全量删除")
+                require(bool(meta.get("running")), "Go 实例当前未运行，请先恢复实例运行后再执行全量删除")
+                require(
+                    meta.get("panel_go") is not None and bool(meta["panel_go"].get("panel_name")),
+                    "实例未在宝塔 Go 项目中登记，无法在删除后自动刷新实例",
+                )
+
+                expected = str(w_site.get("domain") or w_site.get("name") or w_site.get("db") or "").strip()
+                typed = str(data.get("confirm_text") or "").strip()
+                require(bool(expected) and typed.lower() == expected.lower(), "输入的确认域名或标识不匹配")
+
+                db_name = str(w_site.get("db") or "").strip()
+                require(
+                    bool(db_name) and db_name.lower() != str(meta.get("main_db") or "").strip().lower(),
+                    "禁止删除主数据库",
+                )
+                phys_root = self._assert_deletable_site_dir(w_site.get("root") or "", meta)
+                phys_key = reconcile.norm_path_key(phys_root)
+
+                for other in inst["sites"]:
+                    if int(other["id"]) == sid:
+                        continue
+                    require(
+                        str(other.get("db") or "").strip().lower() != db_name.lower()
+                        and reconcile.norm_path_key(other.get("root") or "") != phys_key,
+                        "数据库或站点目录与其他站点冲突，禁止全量删除",
+                    )
+                    if w_site.get("proxy_id") is not None:
+                        require(other.get("proxy_id") != w_site.get("proxy_id"), "反代项目被其他站点共用，禁止删除")
+                for other_p in self.store.pending_for():
+                    other_root = self._physical_root(other_p["dir"]) if other_p.get("dir") else ""
+                    require(
+                        str(other_p.get("db") or "").strip().lower() != db_name.lower()
+                        and reconcile.norm_path_key(other_root) != phys_key,
+                        "数据库或站点目录正被待办分站引用，禁止全量删除",
+                    )
+                for other in list(snap["other_sites"]) + list(snap["go_projects"]):
+                    require(
+                        reconcile.norm_path_key(other.get("path") or "") != phys_key,
+                        "站点目录被其他面板项目占用，禁止全量删除",
+                    )
+                for op_site in snap["proxies"]:
+                    if w_site.get("proxy_id") is not None and op_site["id"] == w_site.get("proxy_id"):
+                        continue
+                    require(
+                        reconcile.norm_path_key(op_site.get("path") or "") != phys_key,
+                        "站点目录被其他反代项目占用，禁止全量删除",
+                    )
+
+                db_matches = [
+                    d for d in snap["databases"]
+                    if str(d.get("name") or "").strip().lower() == db_name.lower()
+                ]
+                require(len(db_matches) == 1, "未能在宝塔数据库列表唯一匹配该分站数据库，请人工核对")
+                db_row = db_matches[0]
+                db_user = str(db_row.get("username") or "").strip().lower()
+                if db_user:
+                    user_hits = [
+                        d for d in snap["databases"]
+                        if str(d.get("username") or "").strip().lower() == db_user
+                    ]
+                    require(len(user_hits) <= 1, "宝塔中存在共用同一账号的数据库，禁止自动删库")
+
+                proxy_row = None
+                if w_site.get("proxy_id") is not None:
+                    proxy_row = next((p for p in snap["proxies"] if p["id"] == w_site.get("proxy_id")), None)
+                    require(proxy_row is not None, "关联反代状态已变化，请刷新后重试")
+
+                label = next(
+                    (x for x in (w_site.get("domain"), w_site.get("name"), w_site.get("remark"), db_name)
+                     if isinstance(x, str) and re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", x)),
+                    "",
+                )
+                if proxy_row is not None:
+                    self.runtime.delete_proxy(proxy_row["id"], proxy_row["name"])
+                    snap_proxy = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
+                    require(
+                        not any(p["id"] == proxy_row["id"] for p in snap_proxy["proxies"]),
+                        "删除宝塔反代未生效，已中止后续主库与删库操作",
+                    )
+
+                self._delete_website_row(meta, sid)
+
+                issues = []
+                try:
+                    self._restart_and_wait(meta)
+                except Exception:
+                    issues.append("实例重启未确认就绪")
+                try:
+                    self.runtime.delete_database(db_row["id"], db_row["name"])
+                except Exception:
+                    issues.append("数据库删除未完成")
+                try:
+                    self._remove_site_dir_safe(phys_root, meta)
+                except Exception:
+                    issues.append("站点目录清理未完成")
+
+                snap_after = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
+                if proxy_row is not None and any(p["id"] == proxy_row["id"] for p in snap_after["proxies"]):
+                    issues.append("宝塔反代仍存在")
+                if any(str(d.get("name") or "").strip().lower() == db_name.lower() for d in snap_after["databases"]):
+                    issues.append("宝塔数据库登记仍存在")
+                if os.path.lexists(phys_root):
+                    issues.append("站点目录仍存在")
+
+                if issues:
+                    self.store.audit("delete", uid, sid, "delete_partial", domain=label)
+                    raise Denied("主库登记已移除，但以下收尾项待核对：" + "、".join(dict.fromkeys(issues)))
+
+                self.store.audit(
+                    "delete", uid, sid, "deleted",
+                    domain=label,
+                    detail="已彻底删除分站反代、数据库 " + db_name + " 与站点目录",
+                )
+                return {"id": sid, "kind": "website", "domain": label}
 
     def _restart_and_wait(self, meta):
         panel_go = meta.get("panel_go")

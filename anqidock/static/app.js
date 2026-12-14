@@ -38,7 +38,7 @@
   }
   const supportsTopLayerExit = () => Boolean(window.CSS?.supports?.("overlay", "auto") && canTransitionDisplay());
   const supportsFieldSizing = Boolean(window.CSS?.supports?.("field-sizing", "content"));
-  const stepText = {prepare:"准备分站", import:"导入站点", repair:"补建反代", activate:"启用分站", rollback:"回退保护", cleanup:"清理残留"};
+  const stepText = {prepare:"准备分站", import:"导入站点", repair:"补建反代", activate:"启用分站", rollback:"回退保护", cleanup:"清理残留", delete:"删除分站"};
   const siteTitle = s => s.domain || (s.stale ? ([s.name, s.remark].find(x => x && x.includes(".")) || s.name || s.remark) : "") || "地址未确认";
   const fmtBytes = b => b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
 
@@ -371,9 +371,10 @@
     const title = `<b>${esc(s.domain)}</b><span class="tag ${tagCls}">${s.stale?"残留待办":labels[s.stage]}</span>`;
     const bare = String(s.domain || "").replace(/^www\./i, "");
     const showRemark = waiting && !folded && s.remark && s.remark !== s.domain && s.remark !== bare;
+    const delPending = !s.stale && state.writable ? btn("deleteSite", icon("trash") + (waiting ? "撤销" : "删除"), "btn danger-ghost", `data-id="${s.id}" aria-label="${waiting ? "撤销待导入分站" : "删除待上线分站"} ${esc(s.domain)}" ${disabled(stale)}`) : "";
     return `<article class="stage ${s.stage} ${s.stale?"stale":""}" data-stage-id="${s.id}"><div>${foldable?btn("fold",icon(folded?"right":"down")+title,"inline",`data-id="${s.id}" aria-expanded="${!folded}"`):`<div class="inline">${title}</div>`}
       ${showRemark ? `<small>备注 ${esc(s.remark)}</small>` : ""}</div>
-      <div class="progress" ${folded?"hidden":""}>${body}</div><div class="actions">${canImport?btn("importToggle",icon(bayOpen?"up":"upload")+(bayOpen?"收起导入":"导入站点包"),bayOpen?"btn":"btn primary",`data-id="${s.id}" ${disabled(stale||!instance().running)}`):""}${recheck(s, waiting && !canImport)}
+      <div class="progress" ${folded?"hidden":""}>${body}</div><div class="actions">${canImport?btn("importToggle",icon(bayOpen?"up":"upload")+(bayOpen?"收起导入":"导入站点包"),bayOpen?"btn":"btn primary",`data-id="${s.id}" ${disabled(stale||!instance().running)}`):""}${recheck(s, waiting && !canImport)}${delPending}
       ${s.stale && state.writable ? btn("removeStale","移除记录","btn danger-outline",`data-id="${s.id}" ${disabled(stale)}`) : ""}
       ${ready && state.writable ? btn("readySite","核验并启用","btn primary",`data-id="${s.id}" ${disabled(stale||!instance().running)}`) : ""}</div></article>`;
   }
@@ -422,6 +423,14 @@
       `<span class="bad">127.0.0.1:${esc(s.upstream_port)}（端口不符）</span>` :
       `${s.scheme==="http"?"HTTP":"HTTPS"} → 127.0.0.1:${esc(s.upstream_port||instance().port)}`;
     const removeBtn = s.stale && state.writable ? btn("removeStale","移除记录","recheck-link danger",`data-id="${s.id}" ${disabled(stale)}`) : "";
+    const delBlock = s.checks.includes("unknown") ? "站点存在未核实状态，暂不可全量删除" :
+      s.shared_db_user ? "与其他站点共用数据库账号，禁止自动删库" :
+      s.protected ? "命中共享资源或路径保护，禁止自动全量删除" :
+      !instance().running ? "Go 实例未运行，无法执行全量删除" : "";
+    const fullDelBtn = !s.stale && state.writable && s.id > 1
+      ? btn("deleteSite", icon("trash") + "删除分站", "recheck-link danger",
+          `data-id="${s.id}" aria-label="彻底删除分站 ${esc(siteTitle(s)||s.db)}"${delBlock ? ` title="${esc(delBlock)}"` : ""} ${disabled(stale || Boolean(delBlock))}`)
+      : "";
     const recheckBtn = btn("recheckSite",icon("refresh")+"重检","recheck-link",`id="ad-check-${s.id}" data-id="${s.id}" aria-label="重新检查 ${esc(siteTitle(s)||s.db)}"`);
     const row = (k, v, cls="") => `<dt>${k}</dt><dd${cls?` class="${cls}"`:""}>${v}</dd>`;
     const notes = [...new Set(s.issues || [])];
@@ -438,7 +447,7 @@
       <section>${heading("反代入口",proxy,"已启用")}<dl>${row("绑定域名",esc(s.stale?"宝塔已无站点登记":(s.hosts?.join("、")||"未确认")))}${row("回源 Host",esc(s.stale?"—":(s.proxy_host||"未确认")),"mono")}${row("转发目标",upstream,s.stale?"":"mono")}</dl></section>
       <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(dbUrlText),dbUrlCls)}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
       <section>${heading("站点目录",dir)}<dl>${row("目录路径",copyPath(s.root,"站点目录"),"mono")}${row("当前模板",esc(tplText),tplCls)}${row("面板备注",esc(s.remark||"—"))}</dl></section>
-      <section>${heading("主库登记",reg,"已接入",`<span class="head-tools">${removeBtn}${recheckBtn}</span>`)}<dl>${row("实例登记",reg==="ok"?"已写入主库":s.stale?'<span class="bad">主库残留未清理</span>':reg==="bad"?'<span class="bad">主库登记异常</span>':"登记待核实")}${row("站点编号","#"+esc(s.id),"mono")}</dl></section>
+      <section>${heading("主库登记",reg,"已接入",`<span class="head-tools">${recheckBtn}${removeBtn}${fullDelBtn}</span>`)}<dl>${row("实例登记",reg==="ok"?"已写入主库":s.stale?'<span class="bad">主库残留未清理</span>':reg==="bad"?'<span class="bad">主库登记异常</span>':"登记待核实")}${row("站点编号","#"+esc(s.id),"mono")}</dl></section>
       ${notes.length?`<p class="diagnostics">${notes.map(esc).join(" · ")}</p>`:""}</div>`;
   }
 
@@ -490,9 +499,9 @@
     hideTip(true);
     drawerTrigger = trigger;
     const i = instance(), count = i.sites.filter(s => s.id !== 1 && !s.todo && s.proxy_id).length;
-    const phases = {pending:"待导入", imported:"已导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", rollback_failed:"回退待核对", cleaned:"已清理", failed:"未完成"};
+    const phases = {pending:"待导入", imported:"已导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", rollback_failed:"回退待核对", cleaned:"已清理", deleted:"已删除", delete_partial:"清理待核对", failed:"未完成"};
     const entries = (state.audit || []).map(r => `<li><time>${t(r.ts)}</time><div><div class="audit-head"><b>${esc(stepText[r.step])}</b><code class="mono">${esc(r.domain||"#"+r.site)}</code></div>
-      <p>${esc(fmtAuditDetail(r.detail))}</p></div><span class="tag ${r.phase==="pending"?"todo":r.phase==="rolled_back"?"warn":(r.phase==="failed"||r.phase==="rollback_failed")?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
+      <p>${esc(fmtAuditDetail(r.detail))}</p></div><span class="tag ${r.phase==="pending"?"todo":r.phase==="rolled_back"?"warn":(r.phase==="failed"||r.phase==="rollback_failed"||r.phase==="delete_partial")?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
     const primary = i.sites.find(s => s.id === 1);
     const hostMode = i.host_only || !i.default_domain;
     root.insertAdjacentHTML("beforeend", `<div class="scrim" data-a="dismiss"></div>
@@ -765,6 +774,70 @@
       },
       {danger: true}
     );
+  }
+
+  function confirmDeleteSite(id) {
+    const inst = instance(), s = inst?.sites.find(x => x.id === id);
+    if (!s) return;
+    if (s.todo) {
+      if (importer?.siteId === id && importer.phase === "committing") {
+        return toast("正在执行导入写入，请稍候再操作", true);
+      }
+      const waiting = s.stage === "waiting";
+      const note = "将删除宝塔面板中的反代站点、数据库与站点物理目录，并撤销此条待办"
+        + (importer?.siteId === id ? "（同时清理已上传的暂存分片）" : "")
+        + "。该分站尚未接入 AnqiCMS 主库，操作期间运行中 Go 实例不重启，在线业务零中断。";
+      modal(
+        waiting ? "撤销待导入分站" : "删除待上线分站",
+        manifest(["分站域名","数据库","站点目录"], [[`<b class="nowrap">${esc(s.domain)}</b>`, `<span class="nowrap mono">${esc(s.db||"—")}</span>`, `<span class="mono">${esc(s.root||"—")}</span>`]]) + notice(note, true),
+        waiting ? "确认撤销" : "确认删除",
+        async () => {
+          if (importer?.siteId === id) {
+            importer.cancelled = true;
+            importer.ctrl?.abort();
+            importer = null;
+          }
+          await rpc("delete_site", {uid, site:id, confirmed:true});
+          context().folded?.delete(id);
+          close();
+          await refresh();
+          toast(waiting ? "已撤销待导入分站" : "已删除待上线分站");
+        },
+        {danger: true}
+      );
+      return;
+    }
+    const token = s.domain || s.name || s.db || "";
+    const title = siteTitle(s), label = s.name && s.name !== title ? `${title}（${s.name}）` : title;
+    const neighbors = (inst?.sites || []).filter(x => x.id !== s.id && !x.todo && x.checks?.[0] === "ok").length;
+    const body = manifest(
+        ["站点标识","数据库与账号","站点目录","主库编号"],
+        [[`<b class="nowrap">${esc(label)}</b>`, `<span class="nowrap mono">${esc(s.db||"—")}</span>`, `<span class="mono">${esc(s.root||"—")}</span>`, `<span class="mono">#${esc(s.id)}</span>`]]
+      )
+      + `<div class="notice error">${icon("warn")}<div><strong>不可逆四路销毁提示 · 实例 :${esc(inst.port)} 将重启</strong><p>确认后将依次删除宝塔反代、主库 <code>websites</code> 登记（期间同实例 <b>${neighbors}</b> 个在线站点将随 Go 实例短暂重启），随后删除宝塔数据库（遵循面板数据库回收站设置）并彻底清空站点物理目录。</p></div></div>`
+      + `<label class="confirm-gate"><span>请输入 <code class="mono">${esc(token)}</code> 以解锁永久删除</span><input id="ad-confirm-delete" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="${esc(token)}"></label>`;
+    modal("彻底删除分站", body, "永久删除分站", async () => {
+      await rpc("delete_site", {uid, site:id, confirmed:true, confirm_text:value("confirm-delete")});
+      context().open.delete(id);
+      context().folded?.delete(id);
+      close();
+      await refresh();
+      toast("已彻底删除分站 " + token);
+    }, {danger: true, disabled: true});
+    const gate = field("confirm-delete"), confirmBtn = $('[data-a="confirm"]', dialog);
+    if (gate && confirmBtn) {
+      const syncGate = () => {
+        confirmBtn.disabled = gate.value.trim().toLowerCase() !== token.toLowerCase();
+      };
+      gate.addEventListener("input", syncGate);
+      gate.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !confirmBtn.disabled && !busy) {
+          e.preventDefault();
+          confirmBtn.click();
+        }
+      });
+      gate.focus({preventScroll:true});
+    }
   }
 
   async function repairPreview(site) {
@@ -1162,6 +1235,7 @@
       case "importCommit": return commitImport();
       case "repair": return repairPreview(id);
       case "removeStale": return confirmRemoveStale(id);
+      case "deleteSite": return confirmDeleteSite(id);
       case "removeLine":
         builder.edits.delete(builder.domains[id]);
         builder.domains.splice(id, 1);
