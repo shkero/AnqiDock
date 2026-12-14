@@ -20,6 +20,24 @@
     `<label class="field">${esc(label)}<input id="ad-${id}" type="${type}" value="${esc(value)}" autocomplete="off" ${extra}></label>`;
   const field = id => $("#ad-" + id);
   const value = id => field(id)?.value.trim() || "";
+  const reducedMotion = () => Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  let supportsDisplayTransition;
+  function canTransitionDisplay() {
+    if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+    if (!window.CSS?.supports?.("transition-behavior", "allow-discrete") || !document.body) {
+      return false;
+    }
+    const probe = document.createElement("div");
+    probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
+    document.body.appendChild(probe);
+    getComputedStyle(probe).display;
+    probe.style.display = "none";
+    supportsDisplayTransition = getComputedStyle(probe).display === "block";
+    probe.remove();
+    return supportsDisplayTransition;
+  }
+  const supportsTopLayerExit = () => Boolean(window.CSS?.supports?.("overlay", "auto") && canTransitionDisplay());
+  const supportsFieldSizing = Boolean(window.CSS?.supports?.("field-sizing", "content"));
   const stepText = {prepare:"准备分站", import:"导入站点", repair:"补建反代", activate:"启用分站", rollback:"回退保护", cleanup:"清理残留"};
   const siteTitle = s => s.domain || (s.stale ? ([s.name, s.remark].find(x => x && x.includes(".")) || s.name || s.remark) : "") || "地址未确认";
   const fmtBytes = b => b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
@@ -59,11 +77,17 @@
   }
 
   $(".aq-load").remove();
-  root.insertAdjacentHTML("beforeend", '<div class="wrap"></div><dialog aria-labelledby="ad-title"></dialog><div hidden class="toast" role="status"></div>');
-  const wrap = $(".wrap"), dialog = $("dialog");
+  root.insertAdjacentHTML("beforeend", '<div class="wrap"></div><dialog closedby="any" aria-labelledby="ad-title"></dialog><div hidden class="toast" role="status"></div><div id="ad-tip" class="ad-tip" role="tooltip"></div>');
+  const wrap = $(".wrap"), dialog = $("dialog"), tipEl = $("#ad-tip");
+  const supportsPopover = Boolean(tipEl && Object.hasOwn(HTMLElement.prototype, "popover"));
+  const supportsAnchorPos = Boolean(supportsPopover && window.CSS?.supports?.("position-area: block-start") && window.CSS?.supports?.("anchor-name: --a"));
+  if (supportsPopover) {
+    tipEl.setAttribute("popover", "manual");
+    root.dataset.tipPopover = "1";
+  }
   const contexts = new Map();
   const copyTimers = new WeakMap();
-  let state, uid, timer, busy=false, modalAction, manual=null, version=0, stale=false, builder=null, importer=null, returnFocus, drawerTrigger, booted=false;
+  let state, uid, timer, busy=false, modalAction, manual=null, version=0, stale=false, builder=null, importer=null, returnFocus, drawerTrigger, booted=false, dialogSeq=0, tipTimer, tipAnchor=null, lastCopyAnnounce="";
 
   const scope = () => ({...manual, uid});
   const instance = () => state?.instances.find(x => x.id === uid);
@@ -77,16 +101,62 @@
   });
   const scrollBox = () => $(".workspace") || $(".scroller");
   const remember = () => { const box = scrollBox(); if (box) context().scroll = box.scrollTop; };
+  const dialogOpen = () => dialog.open && !dialog.hasAttribute("data-closing");
+  const vtTarget = () =>
+    typeof root.startViewTransition === "function" ? root :
+    typeof document.startViewTransition === "function" ? document : null;
   const canTransition = () =>
-    booted && !document.hidden && typeof document.startViewTransition === "function" &&
-    !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    booted && !document.hidden && Boolean(vtTarget()) && !reducedMotion();
   async function transition(mutate) {
-    if (!canTransition()) { mutate(); return; }
+    const target = canTransition() ? vtTarget() : null;
+    if (!target) { mutate(); return; }
     try {
-      await document.startViewTransition(() => { mutate(); }).updateCallbackDone;
+      await target.startViewTransition(() => { mutate(); }).updateCallbackDone;
     } catch {
       mutate();
     }
+  }
+  function placeTipFallback(target) {
+    const tr = target.getBoundingClientRect();
+    const br = tipEl.getBoundingClientRect();
+    const boxTop = scrollBox()?.getBoundingClientRect().top ?? 0;
+    const minTop = Math.max(8, boxTop);
+    let top = tr.top - br.height - 7;
+    if (top < minTop) top = Math.min(window.innerHeight - br.height - 8, tr.bottom + 7);
+    const left = Math.max(8, Math.min(window.innerWidth - br.width - 8, tr.left + tr.width / 2 - br.width / 2));
+    tipEl.style.left = Math.round(left) + "px";
+    tipEl.style.top = Math.round(Math.max(8, top)) + "px";
+  }
+  function hideTip(immediate=false) {
+    clearTimeout(tipTimer);
+    if (!supportsPopover) return;
+    const run = () => {
+      if (tipAnchor) {
+        tipAnchor.classList.remove("is-tip-anchor");
+        tipAnchor = null;
+      }
+      if (tipEl.matches(":popover-open")) {
+        try { tipEl.hidePopover(); } catch {}
+      }
+    };
+    if (immediate) run();
+    else tipTimer = setTimeout(run, 100);
+  }
+  function showTip(target) {
+    if (!supportsPopover || !target?.dataset.tip) return;
+    clearTimeout(tipTimer);
+    if (tipAnchor && tipAnchor !== target) tipAnchor.classList.remove("is-tip-anchor");
+    tipAnchor = target;
+    tipEl.textContent = target.dataset.tip;
+    if (supportsAnchorPos) {
+      tipEl.style.left = "";
+      tipEl.style.top = "";
+      target.classList.add("is-tip-anchor");
+    }
+    try {
+      if (!tipEl.matches(":popover-open")) tipEl.showPopover();
+    } catch {}
+    if (!supportsAnchorPos) placeTipFallback(target);
   }
   function toast(text, warn=false) {
     const el = $(".toast");
@@ -97,6 +167,9 @@
     timer = setTimeout(() => el.hidden = true, 4100);
   }
   function modal(title, body, label="", onConfirm=null, options={}) {
+    ++dialogSeq;
+    dialog.removeAttribute("data-closing");
+    hideTip(true);
     $(".toast").hidden = true;
     modalAction = onConfirm;
     if (!dialog.open) returnFocus = document.activeElement;
@@ -107,16 +180,62 @@
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
   }
-  function close() {
-    dialog.close();
-    if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
-    dialog.replaceChildren();
+  async function close() {
+    if (!dialogOpen()) return;
+    const seq = ++dialogSeq;
     modalAction = null;
+    const focusBack = () => {
+      if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+    };
+    if (reducedMotion()) {
+      dialog.removeAttribute("data-closing");
+      dialog.close();
+      focusBack();
+      dialog.replaceChildren();
+      return;
+    }
+    const waitExit = () => {
+      const anims = dialog.getAnimations?.({subtree:true}) || [];
+      if (!anims.length) return Promise.resolve();
+      return Promise.race([
+        Promise.allSettled(anims.map(a => a.finished)),
+        new Promise(r => setTimeout(r, 240)),
+      ]);
+    };
+    if (supportsTopLayerExit()) {
+      dialog.close();
+      focusBack();
+      await waitExit();
+      if (seq === dialogSeq && !dialog.open) dialog.replaceChildren();
+      return;
+    }
+    dialog.setAttribute("data-closing", "");
+    await waitExit();
+    if (seq !== dialogSeq) return;
+    dialog.removeAttribute("data-closing");
+    if (dialog.open) dialog.close();
+    focusBack();
+    dialog.replaceChildren();
   }
   dialog.addEventListener("cancel", e => { e.preventDefault(); if (!busy) close(); });
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    let backdropDown = false;
+    const inBox = e => {
+      const r = dialog.getBoundingClientRect();
+      return r.top <= e.clientY && e.clientY <= r.bottom && r.left <= e.clientX && e.clientX <= r.right;
+    };
+    dialog.addEventListener("pointerdown", e => {
+      backdropDown = e.target === dialog && !inBox(e);
+    });
+    dialog.addEventListener("click", e => {
+      const hit = backdropDown;
+      backdropDown = false;
+      if (!busy && dialogOpen() && hit && e.target === dialog && !inBox(e)) close();
+    });
+  }
   function fail(err) {
     const message = err instanceof Error ? err.message : "操作未完成";
-    if (dialog.open) {
+    if (dialogOpen()) {
       const area = $('[role="alert"]', dialog);
       area.textContent = message;
       area.hidden = false;
@@ -153,7 +272,7 @@
   const empty = (title, text, action="") => `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="actions">${action}</div></div>`;
   const activatable = s => s.stage === "ready" && !s.unknown && !s.bad;
   const status = i => `<i class="dot ${i.running?"":"off"}"></i>${i.running?"运行中":"未就绪"}`;
-  const copyBtn = (val, label) => btn("copy", `${icon("copy")}${icon("tick")}<em class="copied-tip">已复制</em>`, "copy-btn", `data-copy="${esc(val)}" aria-label="复制${esc(label)}"`);
+  const copyBtn = (val, label) => `<span class="copy-wrap">${btn("copy", `${icon("copy")}${icon("tick")}`, "copy-btn", `data-copy="${esc(val)}" aria-label="复制${esc(label)}"`)}<span class="copied-tip" role="status"></span></span>`;
   const copy = (val, label) => `<span class="copyable"><span>${esc(val)}</span>${copyBtn(val, label)}</span>`;
   const copyPath = (val, label) => `<span class="copyable"><span>${esc(val).replace(/\//g, "/<wbr>")}</span>${copyBtn(val, label)}</span>`;
   const dbCell = raw => raw ? `<span class="db" title="${esc(raw)}"><span class="db-name">${esc(raw)}</span>${copyBtn(raw, "数据库")}</span>` : `<span class="db">—</span>`;
@@ -231,7 +350,7 @@
       ${inst.db_status && inst.db_status !== "ok" ? notice("无法核对主库登记，请检查数据库连接和权限。",true) : ""}
       <div class="workspace">
       ${pending.length && !builder ? `<section class="staging" aria-label="待上线准备区">${pending.map(s=>stageRow(s,pending.length>1)).join("")}</section>` : ""}
-      ${active.length ? `<div class="listing"><div class="grid heading"><span>站点域名</span><span class="db">数据库</span><span class="path">站点目录</span><span>运行检查</span><span>操作</span></div>
+      ${active.length ? `<div class="listing"><div class="heading-sticky"><div class="grid heading"><span>站点域名</span><span class="db">数据库</span><span class="path">站点目录</span><span>运行检查</span><span>操作</span></div></div>
         <div class="scroller" aria-label="分站列表">${active.map(siteRow).join("")}</div></div>` :
         pending.length ? "" : empty(c.filter==="todo"?"当前没有待办":!all.length?"暂无分站":"没有匹配的站点","",all.length?btn("reset","显示全部"):"")}
       </div>`;
@@ -349,6 +468,7 @@
   function render() {
     const focus = document.activeElement, restore = focus && wrap.contains(focus) && focus.id, pos = restore && focus.selectionStart;
     wrap.innerHTML = local();
+    if (tipAnchor && !tipAnchor.isConnected) hideTip(true);
     if (builder && $(".workspace")) {
       $(".workspace").prepend(builder.panel);
       fitDomains();
@@ -367,6 +487,7 @@
   }
 
   function openDrawer(trigger) {
+    hideTip(true);
     drawerTrigger = trigger;
     const i = instance(), count = i.sites.filter(s => s.id !== 1 && !s.todo && s.proxy_id).length;
     const phases = {pending:"待导入", imported:"已导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", rollback_failed:"回退待核对", cleaned:"已清理", failed:"未完成"};
@@ -402,8 +523,44 @@
     wrap.inert = false;
     drawerTrigger?.focus({preventScroll:true});
   }
+  if (supportsPopover) {
+    root.addEventListener("pointerover", e => {
+      const tip = e.target.closest(".t-icon[data-tip]");
+      if (tip && !tip.contains(e.relatedTarget)) showTip(tip);
+    });
+    root.addEventListener("pointerout", e => {
+      const tip = e.target.closest(".t-icon[data-tip]");
+      if (!tip || tip.contains(e.relatedTarget)) return;
+      if (e.relatedTarget === tipEl || tipEl.contains(e.relatedTarget)) return;
+      hideTip();
+    });
+    tipEl.addEventListener("pointerenter", () => clearTimeout(tipTimer));
+    tipEl.addEventListener("pointerleave", e => {
+      const next = e.relatedTarget?.closest?.(".t-icon[data-tip]");
+      if (next) showTip(next);
+      else hideTip();
+    });
+    root.addEventListener("focusin", e => {
+      const tip = e.target.closest(".t-icon[data-tip]");
+      if (tip) showTip(tip);
+    });
+    root.addEventListener("focusout", e => {
+      const tip = e.target.closest(".t-icon[data-tip]");
+      if (tip && !tip.contains(e.relatedTarget)) hideTip(true);
+    });
+    root.addEventListener("scroll", () => {
+      if (tipAnchor && !supportsAnchorPos) hideTip(true);
+    }, true);
+  }
+
   root.addEventListener("keydown", e => {
-    if (dialog.open || busy) return;
+    if (dialogOpen() || busy) return;
+    if (e.key === "Escape" && supportsPopover && tipEl.matches(":popover-open")) {
+      e.preventDefault();
+      e.stopPropagation();
+      hideTip(true);
+      return;
+    }
     const drawer = $(".ad-drawer");
     if (drawer && e.key === "Tab") {
       const controls = $$("button:enabled", drawer);
@@ -437,7 +594,7 @@
   });
 
   document.addEventListener("keydown", e => {
-    if (!root.isConnected || dialog.open || busy || $(".ad-drawer")) return;
+    if (!root.isConnected || dialogOpen() || busy || $(".ad-drawer")) return;
     if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const ae = document.activeElement;
       if (ae && ae.closest("input,textarea,select,[contenteditable]")) return;
@@ -453,6 +610,7 @@
     "仅预览 · 全机占用未核实　" + (state.notice || "当前为只读模式");
 
   function fitDomains() {
+    if (supportsFieldSizing) return;
     const el = field("domains");
     if (!el) return;
     el.style.height = "auto";
@@ -476,8 +634,8 @@
     panel.className = "workbench";
     panel.innerHTML = `<div class="between"><h2>批量新建分站</h2><small>一行一个域名，根域自动绑定 www</small></div>
       <textarea id="ad-domains" rows="2" aria-label="域名清单" placeholder="例如 abc.com 或 sub.abc.com，支持多行粘贴" autocomplete="off" spellcheck="false"></textarea>
-      <div id="ad-preview"></div><div class="actions"><span id="ad-action-note" role="status">${esc(createNote())}</span>
-      ${btn("cancelCreate","取消")}${state.writable?btn("submitCreate","创建 0 个分站","btn primary","disabled"):""}</div>`;
+      <div id="ad-preview"></div><div class="actions-sticky"><div class="actions"><span id="ad-action-note" role="status">${esc(createNote())}</span>
+      ${btn("cancelCreate","取消")}${state.writable?btn("submitCreate","创建 0 个分站","btn primary","disabled"):""}</div></div>`;
     builder = {panel, seq:0, edits:new Map(), domains:[], lines:[], rows:[], ready:false};
     await transition(() => {
       render();
@@ -578,7 +736,7 @@
       return;
     }
     builder = null;
-    if (dialog.open) close();
+    if (dialogOpen()) close();
     const c = context();
     c.query = ""; c.filter = "all"; c.open.clear(); c.scroll = 0;
     await refresh();
@@ -720,10 +878,25 @@
 
     if (cur.phase === "uploading" || cur.phase === "preflight") {
       cur.panel.inert = false;
+      const uploading = cur.phase === "uploading";
       const pct = cur.total ? Math.min(100, Math.round(cur.sent * 100 / cur.total)) : 0;
-      const label = cur.phase === "uploading" ? "正在分片上传至面板私有暂存区…" : "上传完成，正在体检归档结构与 SQL 安全规则…";
-      cur.panel.innerHTML = `<div class="import-progress"><div class="import-progress-row"><span>${label}</span><b>${pct}% · ${fmtBytes(cur.sent)} / ${fmtBytes(cur.total)}</b></div>
-        <div class="import-meter"><div class="import-meter-fill" style="width:${pct}%"></div></div></div>
+      const label = uploading ? "正在分片上传至面板私有暂存区…" : "上传完成，正在体检归档结构与 SQL 安全规则…";
+      const meta = uploading ? `${pct}% · ${fmtBytes(cur.sent)} / ${fmtBytes(cur.total)}` : `预检中 · ${fmtBytes(cur.total)}`;
+      const meter = $("progress.import-meter", cur.panel);
+      if (meter) {
+        $("#ad-import-progress-label", cur.panel).textContent = label;
+        $("#ad-import-progress-meta", cur.panel).textContent = meta;
+        if (uploading) {
+          meter.max = 100;
+          meter.value = pct;
+        } else {
+          meter.removeAttribute("value");
+          meter.removeAttribute("max");
+        }
+        return;
+      }
+      cur.panel.innerHTML = `<div class="import-progress"><div class="import-progress-row"><span id="ad-import-progress-label">${label}</span><b id="ad-import-progress-meta">${meta}</b></div>
+        <progress class="import-meter" aria-labelledby="ad-import-progress-label"${uploading ? ` max="100" value="${pct}"` : ""}></progress></div>
         <div class="import-foot"><span class="muted">尚无任何文件或表写入分站</span><div class="actions">${btn("importCancel", "取消上传")}</div></div>`;
       return;
     }
@@ -881,16 +1054,38 @@
     }
   }
 
+  function reportCopy(trigger, ok) {
+    const tip = trigger.nextElementSibling;
+    clearTimeout(copyTimers.get(trigger));
+    delete trigger.dataset.copied;
+    delete trigger.dataset.failed;
+    if (tip) tip.textContent = "";
+    void trigger.offsetWidth;
+    trigger.dataset[ok ? "copied" : "failed"] = "1";
+    let msg = ok ? "已复制" : "复制受限";
+    if (msg === lastCopyAnnounce) msg += "\u00A0";
+    lastCopyAnnounce = msg;
+    if (tip) requestAnimationFrame(() => { if (tip.isConnected) tip.textContent = msg; });
+    copyTimers.set(trigger, setTimeout(() => {
+      if (trigger.isConnected) {
+        delete trigger.dataset.copied;
+        delete trigger.dataset.failed;
+      }
+      if (tip?.isConnected) tip.textContent = "";
+    }, 1600));
+  }
+
   async function perform(action, id, trigger) {
     const c = context();
     switch (action) {
-      case "close": return close();
+      case "close": close(); return;
       case "confirm": return modalAction?.();
       case "filter": return transition(() => { c.filter = id; c.open.clear(); c.scroll = 0; render(); });
       case "reset": return transition(() => { c.filter = "all"; c.open.clear(); c.query = ""; c.scroll = 0; render(); });
       case "expand": return expandSite(id);
       case "copy": {
-        const text = trigger.dataset.copy ?? trigger.previousElementSibling?.textContent ?? "";
+        const valueNode = trigger.closest(".copy-wrap")?.previousElementSibling || trigger.previousElementSibling;
+        const text = trigger.dataset.copy ?? valueNode?.textContent ?? "";
         let copied = false;
         try {
           if (navigator.clipboard?.writeText) {
@@ -899,25 +1094,24 @@
           }
         } catch {}
         if (!copied) {
+          const prevFocus = document.activeElement;
           const ta = document.createElement("textarea");
           ta.value = text;
           ta.setAttribute("readonly", "");
           ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
-          (dialog.open ? dialog : root).appendChild(ta);
+          (dialogOpen() ? dialog : root).appendChild(ta);
           ta.select();
-          try { copied = document.execCommand("copy"); } catch {}
-          ta.remove();
+          try { copied = document.execCommand("copy"); }
+          catch {}
+          finally {
+            ta.remove();
+            prevFocus?.focus?.({preventScroll:true});
+          }
         }
-        if (copied) {
-          clearTimeout(copyTimers.get(trigger));
-          trigger.dataset.copied = "1";
-          copyTimers.set(trigger, setTimeout(() => {
-            if (trigger.isConnected) delete trigger.dataset.copied;
-          }, 1400));
-        } else {
-          const target = trigger.previousElementSibling;
-          if (target) {
-            const range = document.createRange(); range.selectNodeContents(target);
+        reportCopy(trigger, copied);
+        if (!copied) {
+          if (valueNode) {
+            const range = document.createRange(); range.selectNodeContents(valueNode);
             const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
           }
           toast("复制受限，请手动复制", true);
@@ -1008,6 +1202,7 @@
     if (tip) {
       e.stopPropagation();
       tip.focus({preventScroll:true});
+      showTip(tip);
       return;
     }
     const el = e.target.closest("[data-a]");
@@ -1115,7 +1310,7 @@
     const onReturn = () => {
       clearTimeout(returnTimer);
       returnTimer = setTimeout(async () => {
-        const idle = () => root.isConnected && !document.hidden && !busy && !dialog.open && !builder && !importer && !$(".ad-drawer") &&
+        const idle = () => root.isConnected && !document.hidden && !busy && !dialogOpen() && !builder && !importer && !$(".ad-drawer") &&
           !wrap.contains(document.activeElement?.closest("input,select"));
         if (!idle() || !instance()?.sites.some(s => s.todo)) return;
         const tick = ++version, current = uid;

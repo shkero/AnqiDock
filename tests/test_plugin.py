@@ -171,10 +171,23 @@ assert sys.path == before
 
     def test_frontend_static_contract_and_simulator_http_smoke(self):
         js = (REPO_ROOT / "anqidock/static/app.js").read_text("utf-8")
+        css = (REPO_ROOT / "anqidock/static/app.css").read_text("utf-8")
         html = (REPO_ROOT / "anqidock/index.html").read_text("utf-8")
 
         for forbidden in ("localStorage", "sessionStorage", "indexedDB", "document.cookie", "/rpc/", "review_activation"):
             self.assertNotIn(forbidden, js)
+
+        for required_js in ('closedby="any"', 'execCommand("copy")', '<progress class="import-meter"', 'role="status"'):
+            self.assertIn(required_js, js)
+
+        for required_css in (
+            "transition-behavior: allow-discrete",
+            "field-sizing: content",
+            "position-area: block-start",
+            "container-type: scroll-state",
+        ):
+            self.assertIn(required_css, css)
+        self.assertIsNone(re.search(r"(?m)^\s*transition\s*:[^\n;]*allow-discrete", css))
 
         rpc_ops = {
             op
