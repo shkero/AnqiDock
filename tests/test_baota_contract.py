@@ -111,6 +111,12 @@ class BaotaContractTests(unittest.TestCase):
         self.assertEqual(baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (200, {}, b'{"phase":"running"}')), (True, "running"))
         self.assertEqual(baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (200, {}, b'{"phase":"failed"}')), (False, "failed"))
         self.assertEqual(baota_acl.probe_startup(8001, fetch=lambda p, h, u, t: (502, {}, b"bad gateway")), (False, None))
+        for status, body in (
+            (403, b""), (500, b'{"phase":"ready"}'), (503, b""), (504, b""),
+            (200, b""), (200, b"not json"), (200, b"{}"), (200, b'{"phase":"unknown"}'),
+        ):
+            with self.subTest(status=status, body=body):
+                self.assertFalse(baota_acl.probe_startup(8001, fetch=lambda *args: (status, {}, body))[0])
 
     def test_python37_to_python313_ast_compatibility(self):
         py_files = sorted((REPO_ROOT / "anqidock").rglob("*.py")) + sorted((REPO_ROOT / "simulator").rglob("*.py"))

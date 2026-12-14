@@ -179,13 +179,18 @@ class StateStore(object):
             return None
         ok_phase, default_detail = _AUDIT_PHASES[step]
         phase = row.get("phase")
-        if phase not in (ok_phase, "failed"):
+        rollback_event = step in ("import", "rollback") and phase in ("rolled_back", "rollback_failed")
+        if phase not in (ok_phase, "failed") and not rollback_event:
             return None
         domain = str(row.get("domain") or "")
         if not re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", domain):
             domain = ""
         raw_detail = str(row.get("detail") or "").strip()
-        if phase == "failed":
+        if phase == "rollback_failed":
+            detail = "回退未确认完成，请核对分站数据库和目录" if step == "import" else "回退未确认完成，请核对主库登记、反代和实例状态"
+        elif step == "import" and phase == "rolled_back":
+            detail = "导入未完成，已回退，可重新导入"
+        elif phase == "failed":
             detail = "操作未完成，请重新检查"
         elif (
             raw_detail

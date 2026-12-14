@@ -3,6 +3,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from anqidock.dockcore.reconcile import Denied, preview
 from simulator.host import LabHost
@@ -106,6 +107,27 @@ class StatefulIntegrationTests(unittest.TestCase):
                 with svc.store.lock(uid):
                     pass
 
+    def test_activation_verifies_rollback_and_restores_proxy(self):
+        for fail_delete in (False, True):
+            with self.subTest(fail_delete=fail_delete):
+                h = LabHost(self.tmp_path / str(fail_delete), count=0, anomalies=False)
+                svc = h.service
+                uid = svc.discover()["instances"][0]["id"]
+                rows = svc.preview_plan({"uid": uid, "items": ["good.cn"]})["rows"]
+                sid = svc.apply({"uid": uid, "rows": rows, "confirmed": True})[0]["id"]
+                h.seed_operator_import("good.cn", "good_cn", "https://www.good.cn", "GoodSite")
+                h.data["sites"][-1]["status"] = "0"
+                svc.restart_timeout = 0
+                svc.fetch = lambda *args: (503, {}, b"") if h.restarts == 1 else h._fetch(*args)
+                with patch.object(svc, "_delete_website_row", wraps=svc._delete_website_row) as delete:
+                    if fail_delete:
+                        delete.side_effect = Denied("无法连接主库")
+                    with self.assertRaisesRegex(Denied, "回退未确认" if fail_delete else "已回退"):
+                        svc.activate_sites({"uid": uid, "ids": [sid], "confirmed": True})
+                self.assertEqual(len(h.websites), 2 if fail_delete else 1)
+                self.assertEqual(h.data["sites"][-1]["status"], "0")
+                self.assertEqual(svc.store.recent_audit()[0]["phase"], "rollback_failed" if fail_delete else "rolled_back")
+
     def test_activation_startup_failure_rollback_repair_and_stale_cleanup(self):
         h = LabHost(self.tmp_path / "rollback", count=0, anomalies=False)
         svc = h.service
@@ -122,7 +144,8 @@ class StatefulIntegrationTests(unittest.TestCase):
         self.assertEqual(len(h.websites), 1)
         self.assertTrue(svc.store.find_pending(uid, sid)["failed"])
         self.assertEqual(svc.store.recent_audit()[0]["step"], "rollback")
-        self.assertEqual(svc.store.recent_audit()[0]["phase"], "rolled_back")
+        # The registration is gone but the second restart also failed.
+        self.assertEqual(svc.store.recent_audit()[0]["phase"], "rollback_failed")
         self.assertTrue((h.wwwroot / "good.cn/template/default/index.html").is_file())
 
         # Clear fault, recheck, and activate cleanly

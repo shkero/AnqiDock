@@ -415,6 +415,9 @@ class LabHost(object):
                         if up.startswith("SHOW COLUMNS FROM WEBSITES"):
                             self.description = [("Field",)]
                             self._rows = [(c,) for c in ("id", "name", "root_path", "mysql", "token_secret", "status", "parent_id", "created_time", "updated_time")]
+                        elif up.startswith("SELECT ID FROM WEBSITES WHERE ID ="):
+                            self.description = [("id",)]
+                            self._rows = [(r["id"],) for r in inst_rec["websites"] if r["id"] == params[0]]
                         elif up.startswith("SELECT ") and "FROM WEBSITES" in up:
                             self.description = [("id",), ("name",), ("root_path",), ("mysql",), ("status",), ("parent_id",)]
                             self._rows = [dict(r) for r in inst_rec["websites"]]
@@ -467,7 +470,7 @@ class LabHost(object):
                     lab.fault = None
                     sub["tables"] = ["partial_dirty_table"]
                     lab._save()
-                    raise reconcile.Denied("模拟导库中途失败")
+                    raise baota_acl.SqlImportInterrupted("模拟导库中途失败")
                 info = importer.inspect_sql_file(sql_path, db_name)
                 sys_cfg = dict(info.get("raw_system") or {
                     "base_url": info.get("source_url") or "",

@@ -443,9 +443,8 @@ def extract_archive_to_staging(archive_path, strip_parts, stage_dir, orig_name="
     kind, entries = _iter_archive_entries(archive_path, orig_name=orig_name)
     prefix = tuple(strip_parts or ())
     plen = len(prefix)
-    stage = Path(stage_dir).resolve()
-    require(not stage.is_symlink(), "暂存目录状态异常")
-    stage.mkdir(mode=0o755, parents=True, exist_ok=True)
+    stage = Path(stage_dir)
+    require(not stage.is_symlink() and stage.is_dir(), "暂存目录状态异常")
 
     total_counter = [0]
     extracted_files = 0

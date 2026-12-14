@@ -519,6 +519,7 @@ def _site_row(base):
         "scheme": base.get("scheme", ""),
         "shared_db_user": bool(base.get("shared_db_user")),
         "stale": bool(base.get("stale")),
+        "db_readable": bool(base.get("db_readable")),
         "upstream_port": base.get("upstream_port"),
         "stage": stage,
         "target_url": base.get("target_url", ""),
@@ -593,7 +594,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
             site["stale"] = True
             dir_ok = dir_info.get("state") == "ok" and dir_info.get("exists") and not dir_info.get("invalid")
             site["checks"] = ["bad", "bad", "bad", "ok" if dir_ok else "bad"]
-            return finish("incomplete", "宝塔中的对应网站与数据库均已删除，可移除此条待办记录。", 1, "bad")
+            return finish("incomplete", "宝塔中已无对应网站与数据库登记，可移除此条待办记录。", 1, "bad")
     if len(db_rows) != 1 or str(db_rows[0].get("username") or "").strip().lower() != db_name.lower():
         return finish("incomplete", "宝塔数据库登记或同名账号缺失，请核对资源。", 1, "bad")
     if pending.get("db_id") not in (None, db_rows[0].get("id")):
@@ -649,7 +650,7 @@ def reconcile_pending_site(pending, inst_port, panel_snap, dir_info, sub_db_info
     if tpl not in set(dir_info.get("templates_with_index") or ()):
         return finish("waiting", "未找到启用模板 template/" + tpl + " 的首页文件，请检查解压层级。")
     if pending.get("failed"):
-        return finish("failed", "验站未通过，已回退主库登记。请核对入口和站点内容。")
+        return finish("failed", "启用未完成，请核对主库登记、反代和实例状态后重新检查。")
     return finish("ready", "文件、业务表和地址已核对。")
 
 
@@ -858,6 +859,8 @@ def reconcile_instance(
             dir_ok = d_info.get("state") == "ok" and d_info.get("exists") and not d_info.get("invalid")
             checks = ["bad", "bad", "bad", "ok" if dir_ok else "bad"]
             issues = ["宝塔面板中已无对应网站与数据库，主库仍保留残留记录"]
+            if sub.get("state") == "ok":
+                issues.append("分站数据库仍可读取，请确认该站点已停用")
             if d_info.get("exists"):
                 issues.append("磁盘目录仍在，移除记录不会删除现有文件")
             protected = False
@@ -885,6 +888,7 @@ def reconcile_instance(
             "scheme": scheme,
             "shared_db_user": shared_user,
             "stale": stale,
+            "db_readable": sub.get("state") == "ok",
             "upstream_port": p_res["upstream_port"],
         }))
 

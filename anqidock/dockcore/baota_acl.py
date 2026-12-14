@@ -241,17 +241,21 @@ def probe_startup(port, fetch=None, timeout=1.5):
     except (OSError, ValueError, http.client.HTTPException):
         return False, None
 
-    if status in (502, 504):
-        return False, None
+    if status == 404:  # Older AnQiCMS releases have no startup endpoint.
+        return True, "ready"
     if status == 200 and body:
         try:
             payload = json.loads(body.decode("utf-8", errors="replace"))
             if isinstance(payload, dict) and isinstance(payload.get("phase"), str):
                 phase = payload["phase"].strip().lower()
-                return phase != "failed", phase
+                return phase in ("ready", "running"), phase
         except ValueError:
             pass
-    return True, "ready"
+    return False, None
+
+
+class SqlImportInterrupted(Denied):
+    """The SQL client ran and may have committed a partial dump."""
 
 
 class BaotaRuntime(object):
@@ -690,12 +694,12 @@ class BaotaRuntime(object):
             if proc.returncode != 0:
                 err_txt = (proc.stderr or b"").decode("utf-8", errors="ignore").lower()
                 if "utf8mb4_0900_ai_ci" in err_txt or "unknown collation" in err_txt:
-                    raise Denied("SQL 包含目标 MySQL 版本不支持的排序规则（如 utf8mb4_0900_ai_ci），请兼容导出后重试")
-                if "access denied" in err_txt:
+                    raise SqlImportInterrupted("SQL 包含目标 MySQL 版本不支持的排序规则（如 utf8mb4_0900_ai_ci），请兼容导出后重试")
+                if "access denied" in err_txt and "at line" not in err_txt:
                     raise Denied("分站数据库账号认证失败，无法导入 SQL")
-                raise Denied("执行 SQL 导入失败，请检查转储结构与 MySQL 兼容性")
+                raise SqlImportInterrupted("执行 SQL 导入失败，请检查转储结构与 MySQL 兼容性")
         except subprocess.TimeoutExpired:
-            raise Denied("SQL 导入超时（超过 " + str(timeout) + " 秒），已自动回滚") from None
+            raise SqlImportInterrupted("SQL 导入超时（超过 " + str(timeout) + " 秒）") from None
         except OSError:
             raise Denied("调用本机 MySQL 客户端执行导入失败") from None
         finally:
@@ -1045,8 +1049,9 @@ class PanelService(object):
     def _probe_runtime_state(self, port, panel_go):
         if self.probe_runtime is not None:
             res = self.probe_runtime(port, panel_go.get("exe") if panel_go else None)
-            return bool(res[0]), res[1]
-        return probe_startup(port, fetch=self.fetch)
+        else:
+            res = probe_startup(port, fetch=self.fetch)
+        return bool(res[0]) and res[1] == "ready", res[1]
 
     def _collect_candidates(self, path, port, snap, roots_real):
         candidates, evidence, seen = [], [], set()
@@ -1282,20 +1287,15 @@ class PanelService(object):
         meta["running"] = running
         return meta, snap, roots_real
 
-    def _clean_stubs(self, phys_dir):
-        if not os.path.isdir(phys_dir):
-            return
-        with os.scandir(phys_dir) as entries_it:
-            entries = list(entries_it)
-        for entry in entries:
-            if entry.name in _BENIGN_NEW_ENTRIES:
-                continue
-            if entry.name.lower() in _BOILERPLATE_STUBS and not entry.is_symlink() and entry.is_file(follow_symlinks=False):
-                os.unlink(entry.path)
+    def _check_blank_dir(self, phys_dir, clean_new_stubs=False):
         with os.scandir(phys_dir) as entries_it:
             for entry in entries_it:
-                if entry.name not in _BENIGN_NEW_ENTRIES:
-                    raise Denied("新站目录存在非预期文件，已中止：" + entry.name)
+                if entry.name in _BENIGN_NEW_ENTRIES:
+                    continue
+                if clean_new_stubs and entry.name.lower() in _BOILERPLATE_STUBS and entry.is_file(follow_symlinks=False):
+                    os.unlink(entry.path)
+                    continue
+                raise Denied("网站目录已有文件，请先核对：" + entry.name)
 
     def _ensure_single_prepared(self, uid, meta, row):
         """Level-triggered idempotent convergence for one prepared subsite."""
@@ -1393,7 +1393,9 @@ class PanelService(object):
         if proxy is None:
             require(not pending.get("proxy_id"), "已建反代缺失，请核对资源")
             ordered = ([dir_name] + [h for h in hosts if h != dir_name]) if dir_name in hosts else list(hosts)
+            self._check_blank_dir(phys_root)
             self.runtime.create_proxy(ordered, "http://127.0.0.1:" + str(meta["port"]), domain, remark)
+            self._check_blank_dir(phys_root, clean_new_stubs=True)
             snap = self.runtime.read_panel_snapshot(proxy_meta_dir=self.proxy_meta_dir)
             p_matches = [
                 p for p in snap["proxies"]
@@ -1412,7 +1414,6 @@ class PanelService(object):
         pending["proxy_id"] = proxy["id"]
         self.store.upsert_pending(pending)
 
-        self._clean_stubs(phys_root)
         self.store.audit("prepare", uid, pending["id"], "pending", domain=domain,
                          detail="空库 " + db_name + " · 目录与反代")
         return {"id": pending["id"], "domain": domain, "proxy_id": proxy["id"]}
@@ -1502,6 +1503,13 @@ class PanelService(object):
         disc = self.discover()
         inst = next((x for x in disc["instances"] if x["id"] == uid), None)
         require(inst is not None, "实例状态不可用")
+        for active in inst["sites"]:
+            if not active.get("stage"):
+                require(
+                    active["db"].casefold() != pending["db"].casefold()
+                    and reconcile.norm_path_key(active["root"]) != reconcile.norm_path_key(pending["root"]),
+                    "主库已登记该数据库或目录，禁止导入",
+                )
         site = next((s for s in inst["sites"] if s["id"] == sid), None)
         require(
             site is not None and site.get("stage") == "waiting" and not site.get("stale"),
@@ -1525,13 +1533,7 @@ class PanelService(object):
 
         phys_root = self._physical_root(pending["dir"])
         require(os.path.isdir(phys_root) and not os.path.islink(phys_root), "网站目录状态异常")
-        with os.scandir(phys_root) as entries_it:
-            for entry in entries_it:
-                if entry.name in _BENIGN_NEW_ENTRIES:
-                    continue
-                if entry.name.lower() in _BOILERPLATE_STUBS and not entry.is_symlink() and entry.is_file(follow_symlinks=False):
-                    continue
-                raise Denied("网站目录已存在非空内容（" + entry.name + "），仅支持空分站导入")
+        self._check_blank_dir(phys_root)
 
         target_url = pending["scheme"] + "://" + pending["domain"]
         return meta, pending, sub_mysql, phys_root, target_url
@@ -1697,18 +1699,10 @@ class PanelService(object):
         )
         return tpl, old_base
 
-    def _rollback_subsite_import(self, sub_mysql, stage_dir, promoted_paths):
-        importer._rmtree_safe(stage_dir)
-        for p in promoted_paths:
-            if os.path.basename(p) in _BENIGN_NEW_ENTRIES:
-                continue
-            try:
-                importer._rmtree_safe(p)
-            except OSError:
-                pass
+    def _rollback_import_sql(self, sub_mysql):
         st, conn, _ = self._connect_mysql(sub_mysql, autocommit=False)
         if st != "ok" or conn is None:
-            return
+            return False
         cur = None
         try:
             cur = conn.cursor()
@@ -1739,8 +1733,10 @@ class PanelService(object):
                     cur.execute("DROP TABLE IF EXISTS " + t)
                 cur.execute("SET FOREIGN_KEY_CHECKS = 1")
                 conn.commit()
+            cur.execute("SHOW FULL TABLES")
+            return not cur.fetchall()
         except Exception:
-            pass
+            return False
         finally:
             for obj in (cur, conn):
                 if obj is not None:
@@ -1758,10 +1754,10 @@ class PanelService(object):
 
         with self.store.lock(uid + ":site:" + str(sid)):
             _, pending, sub_mysql, phys_root, target_url = self._assert_empty_waiting_slot(uid, sid)
-            self._clean_stubs(phys_root)
             with self.uploads._guard:
                 sess_dir, sess_meta = self.uploads.load_session(uid, sid, upload_id)
                 arc_path, prepared_sql, arc_report, _ = self._prepare_session_artifacts(sess_dir, sess_meta, pending)
+            require(shutil.disk_usage(phys_root).free >= arc_report["extracted_bytes"], "网站目录可用空间不足，无法解压成品包")
 
             www_uid_gid = None
             if os.name == "posix" and pwd is not None and grp is not None:
@@ -1771,7 +1767,12 @@ class PanelService(object):
                     www_uid_gid = None
 
             stage_dir = Path(phys_root) / (".anqidock_import_" + upload_id[:12])
+            try:
+                stage_dir.mkdir(mode=0o700)
+            except FileExistsError:
+                raise Denied("暂存目录已存在，请核对后重试") from None
             promoted = []
+            sql_imported = False
             try:
                 importer.extract_archive_to_staging(
                     arc_path,
@@ -1781,6 +1782,7 @@ class PanelService(object):
                     chown_uid_gid=www_uid_gid,
                 )
                 self.runtime.import_subsite_sql(sub_mysql, prepared_sql, sess_dir)
+                sql_imported = True
                 tpl, _ = self._rehome_subsite_settings(sub_mysql, target_url, arc_report["templates"])
 
                 with os.scandir(str(stage_dir)) as stage_entries:
@@ -1794,17 +1796,26 @@ class PanelService(object):
                     os.replace(entry.path, dst)
                     promoted.append(dst)
                 os.rmdir(str(stage_dir))
-            except Exception:
-                try:
-                    self._rollback_subsite_import(sub_mysql, stage_dir, promoted)
-                except Exception:
-                    pass
+            except Exception as exc:
+                restored = True
+                for path in [stage_dir] + promoted:
+                    try:
+                        importer._rmtree_safe(path)
+                        if os.path.lexists(path):
+                            restored = False
+                    except OSError:
+                        restored = False
+                if (sql_imported or isinstance(exc, SqlImportInterrupted)) and not self._rollback_import_sql(sub_mysql):
+                    restored = False
                 try:
                     self.uploads.remove_session(uid, sid, upload_id)
                 except Exception:
                     pass
-                self.store.audit("import", uid, sid, "failed", domain=pending["domain"])
-                raise
+                self.store.audit("import", uid, sid, "rolled_back" if restored else "rollback_failed", domain=pending["domain"])
+                reason = str(exc) if isinstance(exc, Denied) else "导入未完成"
+                if not restored:
+                    raise Denied(reason + "。回退未确认完成，请核对分站数据库和网站目录") from None
+                raise Denied(reason + "。已回退，可重新导入") from None
 
             try:
                 self.uploads.remove_session(uid, sid, upload_id)
@@ -1903,35 +1914,26 @@ class PanelService(object):
                     except Exception:
                         pass
 
-    def _delete_website_row(self, meta, website_id, strict=False):
+    def _delete_website_row(self, meta, website_id):
         wid = int(website_id)
         require(wid > 1, "默认主站记录受保护，禁止移除")
         st, conn, _ = self._connect_mysql(meta["mysql"], autocommit=False)
-        if st != "ok" or conn is None:
-            if strict:
-                raise Denied("无法连接主库，移除残留记录失败")
-            return
+        require(st == "ok" and conn is not None, "无法连接主库，移除登记失败")
         cur = None
         try:
             cur = conn.cursor()
             cur.execute("DELETE FROM websites WHERE id = %s AND id > 1", (wid,))
-            if strict:
-                cur.execute("SELECT id, name, root_path, mysql, status, parent_id FROM websites ORDER BY id ASC")
-                still_there = any(
-                    int(r.get("id") or 0) == wid
-                    for r in _rows_as_dicts(cur, cur.fetchall(), ("id", "name", "root_path", "mysql", "status", "parent_id"))
-                )
-                require(not still_there, "主库残留记录移除后回读仍存在")
+            cur.execute("SELECT id FROM websites WHERE id = %s", (wid,))
+            require(cur.fetchone() is None, "移除后主库登记仍存在")
             conn.commit()
         except Exception as exc:
             try:
                 conn.rollback()
             except Exception:
                 pass
-            if strict:
-                if isinstance(exc, Denied):
-                    raise
-                raise Denied("从主库移除残留记录失败") from None
+            if isinstance(exc, Denied):
+                raise
+            raise Denied("从主库移除登记失败") from None
         finally:
             for obj in (cur, conn):
                 if obj is not None:
@@ -1968,7 +1970,7 @@ class PanelService(object):
             w_site = next((s for s in inst.get("sites") or [] if not s.get("stage") and int(s["id"]) == sid), None)
             require(w_site is not None, "未找到该站点记录，可能已被移除")
             require(w_site.get("stale") is True, "该站点在宝塔面板中仍有关联网站或数据库，无法直接移除主库记录")
-            self._delete_website_row(meta, sid, strict=True)
+            self._delete_website_row(meta, sid)
             label = next(
                 (x for x in (w_site.get("domain"), w_site.get("name"), w_site.get("remark"), w_site.get("db"))
                  if isinstance(x, str) and re.fullmatch(r"[a-zA-Z0-9._-]{1,253}", x)),
@@ -1986,7 +1988,7 @@ class PanelService(object):
             running, phase = self._probe_runtime_state(meta["port"], panel_go)
             if phase == "failed":
                 raise Denied("实例重启后状态异常 (/__startup failed)")
-            if running and phase != "running":
+            if running and phase == "ready":
                 return
             if time.monotonic() >= deadline:
                 raise Denied("实例重启等待就绪超时")
@@ -2018,6 +2020,7 @@ class PanelService(object):
                 )
 
             staged = []
+            enabled_proxies = []
             try:
                 for sid in ids:
                     pending = self.store.find_pending(uid, sid)
@@ -2031,22 +2034,38 @@ class PanelService(object):
                     )
                     if not proxy.get("enabled", True):
                         self.runtime.set_proxy_status(proxy["id"], proxy["name"], True)
+                        enabled_proxies.append(proxy)
                     wid = self._insert_active_website(meta, pending, pw)
                     staged.append((sid, wid, pending))
 
                 self._restart_and_wait(meta)
-            except Exception:
+            except Exception as exc:
+                if not staged and not enabled_proxies:
+                    raise
+                restored = True
                 for sid, wid, pending in staged:
-                    self._delete_website_row(meta, wid)
-                    pending["failed"] = True
-                    self.store.upsert_pending(pending)
-                    self.store.audit("rollback", uid, sid, "rolled_back", domain=pending["domain"])
+                    try:
+                        self._delete_website_row(meta, wid)
+                    except Denied:
+                        restored = False
+                for proxy in enabled_proxies:
+                    try:
+                        self.runtime.set_proxy_status(proxy["id"], proxy["name"], False)
+                    except Denied:
+                        restored = False
                 if staged:
                     try:
                         self._restart_and_wait(meta)
                     except Exception:
-                        pass
-                raise
+                        restored = False
+                for sid, wid, pending in staged:
+                    pending["failed"] = True
+                    self.store.upsert_pending(pending)
+                    self.store.audit("rollback", uid, sid, "rolled_back" if restored else "rollback_failed", domain=pending["domain"])
+                reason = str(exc) if isinstance(exc, Denied) else "启用未完成"
+                if not restored:
+                    raise Denied(reason + "。回退未确认完成，请核对主库登记、反代和实例状态") from None
+                raise Denied(reason + "。已回退，请重新核验") from None
 
             for sid, wid, pending in staged:
                 self.store.remove_pending(uid, sid)

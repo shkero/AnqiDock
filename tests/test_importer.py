@@ -246,7 +246,7 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(h.data["subsites"]["rb_cn"]["tables"], [])
         self.assertFalse((h.wwwroot / "rb.cn/template").exists())
         self.assertEqual(svc.store.recent_audit()[0]["step"], "import")
-        self.assertEqual(svc.store.recent_audit()[0]["phase"], "failed")
+        self.assertEqual(svc.store.recent_audit()[0]["phase"], "rolled_back")
         site_after_fail = next(s for s in svc.discover()["instances"][0]["sites"] if s["id"] == sid)
         self.assertEqual(site_after_fail["stage"], "waiting")
 
@@ -265,6 +265,58 @@ class ImporterTests(unittest.TestCase):
         with self.assertRaises(Denied):
             svc.import_init({"uid": uid, "site": sid2, "files": [{"slot": "archive", "name": "a.zip", "size": 10}]})
         self.assertEqual((h.wwwroot / "occupied.cn/precious.txt").read_text("utf-8"), "keep")
+
+    def test_preserve_manual_files_on_retry_and_commit(self):
+        h, svc, uid, sid, _ = self._new_waiting()
+        root = h.wwwroot / "alpha.cn"
+        rows = [svc.store.find_pending(uid, sid)]
+        for name in ("index.html", "404.html", "502.html", ".htaccess"):
+            with self.subTest(name=name):
+                path = root / name
+                path.write_text("custom", "utf-8")
+                result = svc.apply({"uid": uid, "rows": rows, "confirmed": True})
+                self.assertEqual(result[0]["id"], sid)
+                with self.assertRaisesRegex(Denied, "已有文件"):
+                    svc.import_commit({"uid": uid, "site": sid, "upload_id": "0" * 32, "confirmed": True})
+                self.assertEqual(path.read_text("utf-8"), "custom")
+                path.unlink()
+
+    def test_main_registration_blocks_waiting_import(self):
+        h, svc, uid, sid, _ = self._new_waiting()
+        p = svc.store.find_pending(uid, sid)
+        h.websites.append(dict(id=2, name=p["domain"], root_path=p["root"], status=1, parent_id=0,
+                               mysql=json.dumps({"database": p["db"], "user": p["db"]})))
+        with self.assertRaisesRegex(Denied, "主库已登记"):
+            svc.import_init({"uid": uid, "site": sid, "files": []})
+
+    def test_import_failure_stages(self):
+        h, svc, uid, sid, _ = self._new_waiting()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("public/a.css", "a{}")
+            zf.writestr("template/corp/index.html", "ok")
+            zf.writestr("backup.sql", _make_sql())
+
+        def commit():
+            _upload_and_commit(svc, uid, sid, "site.zip", buf.getvalue())
+
+        with patch.object(svc, "_rollback_import_sql", return_value=False) as rollback:
+            with patch.object(baota_acl.shutil, "disk_usage") as usage:
+                usage.return_value.free = 0
+                with self.assertRaisesRegex(Denied, "空间不足"):
+                    commit()
+            with patch.object(importer, "extract_archive_to_staging", side_effect=OSError()):
+                with self.assertRaisesRegex(Denied, "已回退"):
+                    commit()
+            with patch.object(svc.runtime, "import_subsite_sql", side_effect=Denied("缺少客户端")):
+                with self.assertRaisesRegex(Denied, "缺少客户端"):
+                    commit()
+            rollback.assert_not_called()
+            h.fault = "fail_sql_import"
+            with self.assertRaisesRegex(Denied, "回退未确认"):
+                commit()
+            rollback.assert_called_once()
+            self.assertEqual(svc.store.recent_audit()[0]["phase"], "rollback_failed")
 
     def test_upload_session_ttl_gc(self):
         _, svc, uid, sid, clock_val = self._new_waiting("gc.cn", "gc")

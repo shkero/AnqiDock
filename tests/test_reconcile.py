@@ -276,6 +276,7 @@ class ReconcileCoreTests(unittest.TestCase):
                 )
                 site = next(s for s in out["instance"]["sites"] if s["id"] == 2)
                 self.assertTrue(site["stale"])
+                self.assertEqual(site["db_readable"], sub_db.get("state") == "ok")
                 self.assertFalse(site["protected"])
                 self.assertEqual(site["checks"], ["bad", "bad", "bad", exp_dir_check])
                 with self.assertRaises(Denied):

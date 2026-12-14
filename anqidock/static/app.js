@@ -15,7 +15,7 @@
   const disabled = yes => yes ? "disabled" : "";
   const t = stamp => stamp ? new Date(stamp * 1000).toLocaleTimeString("zh-CN", {hour:"2-digit",minute:"2-digit",hour12:false}) : "—";
   const notice = (text, warn=false) => `<div class="notice ${warn?"error":""}">${icon(warn?"warn":"lock")}<span>${esc(text)}</span></div>`;
-  const blastNotice = (port, neighbors) => `<div class="notice blast">${icon("warn")}<div><strong>影响范围提示：实例 :${esc(port)} 将重启</strong><p>将写入主库 <code>websites</code> 并重启共享 Go 实例，期间同实例 <b>${neighbors}</b> 个在线站点将受短暂重启波及；若启动探针未就绪，将自动回退本次主库登记。</p></div></div>`;
+  const blastNotice = (port, neighbors) => `<div class="notice blast">${icon("warn")}<div><strong>影响范围提示：实例 :${esc(port)} 将重启</strong><p>将写入主库 <code>websites</code> 并重启共享 Go 实例，期间同实例 <b>${neighbors}</b> 个在线站点将受短暂重启波及；若启动探针未就绪，将尝试回退本次主库登记。</p></div></div>`;
   const input = (id, label, value="", type="text", extra="") =>
     `<label class="field">${esc(label)}<input id="ad-${id}" type="${type}" value="${esc(value)}" autocomplete="off" ${extra}></label>`;
   const field = id => $("#ad-" + id);
@@ -264,8 +264,8 @@
     const dbState = [reg, db].includes("bad") ? "bad" : [reg, db].includes("unknown") ? "unknown" : "ok";
     let proxyTip = "反代：正常", dbTip, dirTip;
     if (s.stale) {
-      proxyTip = "反代：宝塔站点已删除";
-      dbTip = "数据库：宝塔数据库已删除（主库残留登记）";
+      proxyTip = "反代：宝塔已无站点登记";
+      dbTip = "数据库：宝塔已无数据库登记（主库残留登记）";
       dirTip = dir === "ok" ? "目录：磁盘目录仍在（移除记录不删文件）" : "目录：站点目录已删除";
     } else {
       if (proxy === "unknown") proxyTip = "反代：" + (s.issues?.some(x => x.includes("透传")) ? "透传 Host 待核验" : "状态待核实");
@@ -299,7 +299,7 @@
   function detail(s) {
     const [reg, db, proxy, dir] = s.checks;
     const heading = (title, result, ok="正常", extra="") => `<h3>${title}<span class="${result==="ok"?"good":result}">${result==="ok"?icon("tick")+ok:result==="bad"?"异常":"待核实"}</span>${extra}</h3>`;
-    const upstream = s.stale ? "宝塔站点已删除" : s.upstream_port && s.upstream_port !== instance().port ?
+    const upstream = s.stale ? "宝塔已无站点登记" : s.upstream_port && s.upstream_port !== instance().port ?
       `<span class="bad">127.0.0.1:${esc(s.upstream_port)}（端口不符）</span>` :
       `${s.scheme==="http"?"HTTP":"HTTPS"} → 127.0.0.1:${esc(s.upstream_port||instance().port)}`;
     const removeBtn = s.stale && state.writable ? btn("removeStale","移除记录","recheck-link danger",`data-id="${s.id}" ${disabled(stale)}`) : "";
@@ -308,7 +308,7 @@
     const notes = [...new Set(s.issues || [])];
     return `<div class="inset" data-detail="${s.id}">
       <section>${heading("反代入口",proxy,"已启用")}<dl>${row("绑定域名",esc(s.stale?"已在宝塔删除":(s.hosts?.join("、")||"未确认")))}${row("回源 Host",esc(s.stale?"—":(s.proxy_host||"未确认")),"mono")}${row("转发目标",upstream,s.stale?"":"mono")}</dl></section>
-      <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(s.stale?"宝塔数据库已删除":(s.actual_url||(s.scheme&&s.domain?s.scheme+"://"+s.domain:"未读取"))),s.stale?"":"mono")}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
+      <section>${heading("分站数据库",db)}<dl>${row("数据库名",copy(s.db,"数据库"),"mono")}${row("站点地址",esc(s.stale?"宝塔已无数据库登记":(s.actual_url||(s.scheme&&s.domain?s.scheme+"://"+s.domain:"未读取"))),s.stale?"":"mono")}${s.shared_db_user?row("账号权限","多站共用账号"):""}</dl></section>
       <section>${heading("站点目录",dir)}<dl>${row("目录路径",copyPath(s.root,"站点目录"),"mono")}${row("当前模板",esc(s.stale?(dir==="ok"?"磁盘目录仍在":"目录已删除"):(s.template||"未读取")),s.stale?"":"mono")}${row("面板备注",esc(s.remark||"—"))}</dl></section>
       <section>${heading("主库登记",reg,"已接入",`<span class="head-tools">${removeBtn}${recheckBtn}</span>`)}<dl>${row("实例登记",reg==="ok"?"已写入主库":s.stale?'<span class="bad">主库残留未清理</span>':reg==="bad"?'<span class="bad">主库登记异常</span>':"登记待核实")}${row("站点编号","#"+esc(s.id),"mono")}</dl></section>
       ${notes.length?`<p class="diagnostics">${notes.map(esc).join(" · ")}</p>`:""}</div>`;
@@ -360,9 +360,9 @@
   function openDrawer(trigger) {
     drawerTrigger = trigger;
     const i = instance(), count = i.sites.filter(s => s.id !== 1 && !s.todo && s.proxy_id).length;
-    const phases = {pending:"待导入", imported:"已导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", cleaned:"已清理", failed:"未完成"};
+    const phases = {pending:"待导入", imported:"已导入", enabled:"已启用", repaired:"已修复", rolled_back:"已回退", rollback_failed:"回退待核对", cleaned:"已清理", failed:"未完成"};
     const entries = (state.audit || []).map(r => `<li><time>${t(r.ts)}</time><div><div class="audit-head"><b>${esc(stepText[r.step])}</b><code class="mono">${esc(r.domain||"#"+r.site)}</code></div>
-      <p>${esc(fmtAuditDetail(r.detail))}</p></div><span class="tag ${r.phase==="pending"?"todo":r.phase==="failed"?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
+      <p>${esc(fmtAuditDetail(r.detail))}</p></div><span class="tag ${r.phase==="pending"?"todo":(r.phase==="failed"||r.phase==="rollback_failed")?"bad":"good"}">${esc(phases[r.phase]||"待核实")}</span></li>`).join("");
     const primary = i.sites.find(s => s.id === 1);
     const hostMode = i.host_only || !i.default_domain;
     root.insertAdjacentHTML("beforeend", `<div class="scrim" data-a="dismiss"></div>
@@ -582,11 +582,11 @@
     if (!s) return;
     const title = siteTitle(s), label = s.name && s.name !== title ? `${title}（${s.name}）` : title;
     const safety = s.todo
-      ? "宝塔面板中已无该站点与数据库。确认后仅移除此条待办记录，不重启实例，不删除磁盘现有文件。"
-      : "宝塔面板中已无该站点与数据库。确认后直接从 AnqiCMS 主库 websites 表删除此残留记录（不重启运行中 Go 实例，不删除磁盘文件）。";
+      ? "宝塔面板中已无该站点与数据库登记。确认后仅移除此条待办记录，不重启实例，不删除磁盘现有文件。"
+      : "宝塔面板中已无该站点与数据库登记。确认后直接从 AnqiCMS 主库 websites 表删除此残留记录（不重启运行中 Go 实例，不删除磁盘文件）。";
     modal(
       s.todo ? "移除失效待办记录" : "移除主库残留记录",
-      manifest(["站点标识","数据库","站点目录"], [[`<b class="nowrap">${esc(label)}</b>`, `<span class="nowrap mono">${esc(s.db||"—")}</span>`, `<span class="mono">${esc(s.root||"—")}</span>`]]) + notice(safety, true),
+      manifest(["站点标识","数据库","站点目录"], [[`<b class="nowrap">${esc(label)}</b>`, `<span class="nowrap mono">${esc(s.db||"—")}</span>`, `<span class="mono">${esc(s.root||"—")}</span>`]]) + notice((s.db_readable ? "分站数据库仍可读取，请确认该站点已停用。" : "") + safety, true),
       "确认移除",
       async () => {
         await rpc("remove_stale", {uid, site:id, confirmed:true});
@@ -732,7 +732,7 @@
           <div class="preflight-row"><span>域名对齐</span><div>${driftDiff(r.target_url, r.source_url)}<small class="muted">导入后将自动把新库 settings.system.base_url 对齐为 ${esc(r.target_url)}</small></div></div>
         </div>
         ${cur.error ? notice(cur.error, true) : ""}
-        <div class="import-foot"><span class="muted">目标仍为空白分站：失败时将自动清表回退</span><div class="actions">${btn("importReset", "重新选包")}${btn("importCommit", cur.phase === "committing" ? "正在导入…" : "确认导入", "btn primary", disabled(cur.phase === "committing"))}</div></div>`;
+        <div class="import-foot"><span class="muted">导入失败时将尝试回退，请核对操作结果</span><div class="actions">${btn("importReset", "重新选包")}${btn("importCommit", cur.phase === "committing" ? "正在导入…" : "确认导入", "btn primary", disabled(cur.phase === "committing"))}</div></div>`;
     }
   }
 
@@ -865,7 +865,7 @@
       cur.phase = "pick";
       cur.uploadId = "";
       cur.report = null;
-      cur.error = err instanceof Error ? err.message : "导入未完成，已回退至空白待导入状态";
+      cur.error = err instanceof Error ? err.message : "导入结果未确认，请重新检查分站状态";
       drawImportBay();
     }
   }
