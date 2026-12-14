@@ -2182,7 +2182,7 @@ class PanelService(object):
                             require(
                                 str(active.get("db") or "").strip().lower() != db_name.lower()
                                 and reconcile.norm_path_key(active.get("root") or "") != phys_key,
-                                "主库已登记该数据库或目录，禁止撤销删除",
+                                "主库已登记该数据库或目录，禁止删除",
                             )
                     for other_p in self.store.pending_for():
                         if other_p.get("uid") == uid and int(other_p.get("id", 0)) == sid:
@@ -2249,7 +2249,7 @@ class PanelService(object):
                                 d for d in snap["databases"]
                                 if str(d.get("username") or "").strip().lower() == db_user
                             ]
-                            require(len(user_hits) <= 1, "数据库账号被多库共用，为防连坐禁止删除")
+                            require(len(user_hits) <= 1, "数据库账号被多库共用，避免影响其他站点，禁止删除")
                         db_row = cand_db
 
                     self.uploads.purge_site_sessions(uid, sid)
@@ -2275,7 +2275,7 @@ class PanelService(object):
                     self.store.audit(
                         "delete", uid, sid, "deleted",
                         domain=domain,
-                        detail="已撤销待上线分站及反代、数据库与目录",
+                        detail="已删除待办分站及反代、数据库与目录",
                     )
                     return {"id": sid, "kind": "pending", "domain": domain}
 
@@ -2283,10 +2283,10 @@ class PanelService(object):
                 require(w_site is not None, "未找到该分站记录，可能已被移除")
                 require(not w_site.get("stale"), "该站点在宝塔已无登记，请使用“移除记录”清理主库残留")
                 require(not w_site.get("host_only") and int(w_site["id"]) > 1, "默认主站受保护，禁止删除")
-                require("unknown" not in (w_site.get("checks") or []), "站点存在未核实状态，出于安全策略禁止自动全量删除")
-                require(not w_site.get("shared_db_user"), "该分站与其他站点共用数据库账号，为防连坐禁止自动删库")
-                require(not w_site.get("protected"), "该分站命中共享资源或路径保护策略，禁止自动全量删除")
-                require(bool(meta.get("running")), "Go 实例当前未运行，请先恢复实例运行后再执行全量删除")
+                require("unknown" not in (w_site.get("checks") or []), "站点存在未核实状态，禁止删除")
+                require(not w_site.get("shared_db_user"), "该分站与其他站点共用数据库账号，避免影响其他站点，禁止删库")
+                require(not w_site.get("protected"), "该分站命中共享资源或路径保护，禁止删除")
+                require(bool(meta.get("running")), "Go 实例当前未运行，请先恢复运行后再删除分站")
                 require(
                     meta.get("panel_go") is not None and bool(meta["panel_go"].get("panel_name")),
                     "实例未在宝塔 Go 项目中登记，无法在删除后自动刷新实例",
@@ -2310,7 +2310,7 @@ class PanelService(object):
                     require(
                         str(other.get("db") or "").strip().lower() != db_name.lower()
                         and reconcile.norm_path_key(other.get("root") or "") != phys_key,
-                        "数据库或站点目录与其他站点冲突，禁止全量删除",
+                        "数据库或站点目录与其他站点冲突，禁止删除分站",
                     )
                     if w_site.get("proxy_id") is not None:
                         require(other.get("proxy_id") != w_site.get("proxy_id"), "反代项目被其他站点共用，禁止删除")
@@ -2319,19 +2319,19 @@ class PanelService(object):
                     require(
                         str(other_p.get("db") or "").strip().lower() != db_name.lower()
                         and reconcile.norm_path_key(other_root) != phys_key,
-                        "数据库或站点目录正被待办分站引用，禁止全量删除",
+                        "数据库或站点目录正被待办分站引用，禁止删除分站",
                     )
                 for other in list(snap["other_sites"]) + list(snap["go_projects"]):
                     require(
                         reconcile.norm_path_key(other.get("path") or "") != phys_key,
-                        "站点目录被其他面板项目占用，禁止全量删除",
+                        "站点目录被其他面板项目占用，禁止删除分站",
                     )
                 for op_site in snap["proxies"]:
                     if w_site.get("proxy_id") is not None and op_site["id"] == w_site.get("proxy_id"):
                         continue
                     require(
                         reconcile.norm_path_key(op_site.get("path") or "") != phys_key,
-                        "站点目录被其他反代项目占用，禁止全量删除",
+                        "站点目录被其他反代项目占用，禁止删除分站",
                     )
 
                 db_matches = [
@@ -2397,7 +2397,7 @@ class PanelService(object):
                 self.store.audit(
                     "delete", uid, sid, "deleted",
                     domain=label,
-                    detail="已彻底删除分站反代、数据库 " + db_name + " 与站点目录",
+                    detail="已删除反代、主库登记、数据库 " + db_name + " 与站点目录",
                 )
                 return {"id": sid, "kind": "website", "domain": label}
 

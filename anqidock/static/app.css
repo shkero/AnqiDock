@@ -703,7 +703,7 @@
   -webkit-appearance: none;
 }
 
-#anqidock .search input::placeholder {
+#anqidock :is(input, textarea)::placeholder {
   color: var(--ink-muted);
 }
 
@@ -818,14 +818,14 @@
   margin-top: 4px;
 }
 
-#anqidock .notice.blast strong {
+#anqidock .notice.blast:not(.callout) strong {
   display: block;
   font-size: 13px;
   color: oklch(0.36 0.115 62);
   margin-bottom: 2px;
 }
 
-#anqidock .notice.blast p {
+#anqidock .notice.blast:not(.callout) p {
   color: var(--state-unknown);
   font-size: 12.5px;
   line-height: 1.5;
@@ -837,6 +837,121 @@
   padding: 0 4px;
   border-radius: var(--radius-xs);
   color: oklch(0.34 0.11 60);
+}
+
+#anqidock .notice.callout {
+  padding: 11px 14px 11px 15px;
+  gap: 10px;
+}
+
+#anqidock .notice.error.callout {
+  box-shadow: inset var(--rail-w) 0 0 var(--state-danger-strong);
+}
+
+#anqidock .notice.callout > .i {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+#anqidock .notice-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+#anqidock .notice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+#anqidock .notice-title {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: oklch(0.37 0.155 25);
+}
+
+#anqidock .notice.blast .notice-title {
+  color: oklch(0.36 0.115 62);
+}
+
+#anqidock .notice-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+#anqidock .notice-badge.is-calm {
+  background: oklch(1 0 0 / 0.86);
+  color: var(--ink-secondary);
+  border: 1px solid oklch(0.78 0.035 25 / 0.5);
+}
+
+#anqidock .notice-badge.is-alert {
+  background: oklch(0.925 0.042 25);
+  color: oklch(0.38 0.16 25);
+  border: 1px solid var(--state-danger-border);
+}
+
+#anqidock .notice.blast .notice-badge.is-alert {
+  background: oklch(0.93 0.045 75);
+  color: oklch(0.35 0.115 60);
+  border: 1px solid var(--state-unknown-border);
+}
+
+#anqidock .notice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+
+#anqidock .notice-list li {
+  position: relative;
+  padding-left: 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: oklch(0.29 0.032 25);
+}
+
+#anqidock .notice.blast .notice-list li {
+  color: oklch(0.31 0.045 65);
+}
+
+#anqidock .notice-list li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 0.62em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--state-danger-strong);
+  opacity: 0.75;
+}
+
+#anqidock .notice.blast .notice-list li::before {
+  background: var(--state-unknown-strong);
+}
+
+#anqidock .notice-list b {
+  font-weight: 650;
+  color: oklch(0.35 0.145 25);
+}
+
+#anqidock .notice.blast .notice-list b {
+  color: oklch(0.34 0.115 60);
 }
 
 #anqidock .empty,
@@ -2370,23 +2485,41 @@
 
 #anqidock .confirm-gate {
   display: grid;
-  gap: 6px;
+  gap: 7px;
+  padding-top: 2px;
   font-size: 13px;
   color: var(--ink-secondary);
+}
+
+#anqidock .confirm-gate > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 #anqidock .confirm-gate code {
   background: var(--state-danger-surface);
   border: 1px solid var(--state-danger-border);
   color: var(--state-danger);
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: var(--radius-xs);
   font-weight: 600;
 }
 
 #anqidock .confirm-gate input:focus-visible {
-  border-color: var(--state-danger-strong);
-  outline-color: var(--state-danger);
+  outline: none;
+  border-color: var(--p-slate-500);
+  box-shadow: 0 0 0 2px oklch(0.35 0.018 255 / 0.14);
+}
+
+#anqidock .confirm-gate input[data-matched] {
+  border-color: var(--state-danger);
+}
+
+#anqidock .confirm-gate input[data-matched]:focus-visible {
+  border-color: var(--state-danger);
+  box-shadow: 0 0 0 2px oklch(0.49 0.19 25 / 0.16);
 }
 
 #anqidock .manifest {
@@ -2792,12 +2925,12 @@
   font-size: 14px;
 }
 
-#anqidock ol {
+#anqidock .ad-drawer ol {
   list-style: none;
   padding: 0 0 0 7px;
 }
 
-#anqidock li {
+#anqidock .ad-drawer li {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) auto;
   align-items: start;
@@ -2819,7 +2952,7 @@
   font-size: 12.5px;
 }
 
-#anqidock li:not(:last-child)::before {
+#anqidock .ad-drawer li:not(:last-child)::before {
   content: "";
   position: absolute;
   left: 0;
@@ -2828,7 +2961,7 @@
   border-left: 1px solid var(--border-strong);
 }
 
-#anqidock li::after {
+#anqidock .ad-drawer li::after {
   content: "";
   position: absolute;
   top: 6px;
@@ -2840,7 +2973,7 @@
   border-radius: 50%;
 }
 
-#anqidock li p {
+#anqidock .ad-drawer li p {
   margin-top: 5px;
   font-size: 12px;
   line-height: 1.5;
